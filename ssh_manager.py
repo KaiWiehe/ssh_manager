@@ -190,6 +190,8 @@ class SSHManagerApp(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        from ssh_manager_app.win_clipboard import install_windows_paste
+        install_windows_paste(self)
         self.title(APP_DISPLAY_NAME or WINDOW_TITLE)
         set_window_icon(self)
         self.minsize(*WINDOW_MIN_SIZE)

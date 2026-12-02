@@ -1,4 +1,5 @@
 """Actual Tk drag/copy, source actions, and dynamic widget coverage."""
+import ctypes
 import tkinter as tk
 from types import SimpleNamespace
 from tkinter import font, ttk
@@ -6,6 +7,9 @@ from tkinter import font, ttk
 import pytest
 
 from test_restart_templates_ui import app
+from ssh_manager_app import win_clipboard
+from ssh_manager_app.dialogs_dns import DnsLookupDialog
+from ssh_manager_app.dialogs_session_edit import SessionEditDialog
 from ssh_manager_app.text_selection import install_text_selection
 
 
@@ -94,6 +98,85 @@ def test_native_entry_and_text_keep_their_selection_bindings(app):
     text.tag_add("sel", "1.0", "1.4")
     text.event_generate("<<Copy>>")
     assert app.clipboard_get() == "read"
+
+
+def test_new_session_pastes_current_windows_text_over_selected_note(app, monkeypatch):
+    if app.tk.call("tk", "windowingsystem") != "win32":
+        pytest.skip("Windows clipboard binding")
+    install_text_selection(app)
+    win_clipboard.install_windows_paste(app)
+    dialog = SessionEditDialog(app, [])
+    app.update()
+    hostname = "server.example.invalid"
+    app.clipboard_clear()
+    app.clipboard_append(hostname)
+    with monkeypatch.context() as native:
+        native.setattr(win_clipboard, "read_windows_clipboard", lambda: (None, True))
+        dialog._host_entry.event_generate("<<Paste>>")
+    assert dialog._host_var.get() == hostname
+    dialog._name_var.set("Testserver")
+
+    note = dialog._note_text
+    note.insert("1.0", "alte Notiz")
+    note.tag_add("sel", "1.0", "end-1c")
+    assert "<Control-Key-v>" in note.event_info("<<Paste>>")
+    assert app.clipboard_get() == hostname
+
+    clipboard = SimpleNamespace(
+        OpenClipboard=lambda _: True,
+        GetClipboardOwner=lambda: None,
+        GetClipboardData=lambda _: None,
+        CloseClipboard=lambda: None,
+    )
+    monkeypatch.setattr(win_clipboard, "_user32", clipboard)
+    note.event_generate("<<Paste>>")
+    assert note.get("1.0", "end-1c") == "alte Notiz"
+
+    current_note = "Neue Notiz mit Umlaut ä\nZweite Zeile"
+    buffer = ctypes.create_unicode_buffer(current_note.replace("\n", "\r\n"))
+    clipboard.GetClipboardData = lambda _: 1
+    monkeypatch.setattr(win_clipboard, "_kernel32", SimpleNamespace(
+        GlobalLock=lambda _: ctypes.addressof(buffer),
+        GlobalSize=lambda _: ctypes.sizeof(buffer),
+        GlobalUnlock=lambda _: None,
+    ))
+    note.event_generate("<<Paste>>")
+    dialog._on_ok()
+    assert dialog.result.hostname == hostname
+    assert dialog.note_result == current_note
+
+
+def test_windows_paste_in_dns_and_classic_entry_uses_active_clipboard(app, monkeypatch):
+    if app.tk.call("tk", "windowingsystem") != "win32":
+        pytest.skip("Windows clipboard binding")
+    win_clipboard.install_windows_paste(app)
+    win_clipboard.install_windows_paste(app)
+    dialog = DnsLookupDialog(app)
+    classic_entry = tk.Entry(dialog)
+    classic_entry.grid()
+    app.update()
+
+    old_text = "old-clipboard.example.invalid"
+    app.clipboard_clear()
+    app.clipboard_append(old_text)
+    assert app.clipboard_get() == old_text
+    fields = [dialog._query_entry, dialog._server_combo, classic_entry]
+    monkeypatch.setattr(win_clipboard, "read_windows_clipboard", lambda: (None, False))
+    for field in fields:
+        field.delete(0, "end")
+        field.insert(0, "selected text")
+        field.selection_range(0, "end")
+        field.event_generate("<<Paste>>")
+        assert field.get() == "selected text"
+        assert field.selection_present()
+
+    fresh_text = "new-clipboard.example.invalid"
+    monkeypatch.setattr(win_clipboard, "read_windows_clipboard", lambda: (fresh_text, False))
+    for field in fields:
+        field.selection_range(0, "end")
+        field.event_generate("<<Paste>>")
+        assert field.get() == fresh_text
+    assert not app.tk.call("info", "exists", "::clipboard")
 
 
 def test_new_window_labels_installed_and_close_does_not_leave_overlay(app):
