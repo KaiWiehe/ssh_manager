@@ -68,6 +68,110 @@ def screenshot(window, name):
     ImageGrab.grab(window=window.winfo_id()).save(Path(directory) / name)
 
 
+def test_import_preview_adds_only_confirmed_connections_and_offers_keys(app, monkeypatch, tmp_path):
+    from ssh_manager_app import storage
+    from ssh_manager_app.dialogs_restart_access import RestartImportPreview
+    from ssh_manager_app.restart_template_transfer import write_transfer
+
+    source = new_template([])
+    source["name"] = "Testfarm"
+    row = {"name": "Node Zürich", "folders": ["Lab"], "host": "target.invalid", "port": 2244, "user": "ops"}
+    path = tmp_path / "template.json"
+    write_transfer(path, {"format": "ssh-manager-restart-template", "schema": 1, "template": source, "targets": [row]})
+    for field in ("_STATE_FILE", "_APP_SESSIONS_FILE", "_NOTES_FILE"):
+        monkeypatch.setattr(storage, field, tmp_path / (field + ".json"))
+    app._app_sessions = []
+    app._ssh_config_default_folder = "SSH Config"
+    window = RestartTemplatesDialog(app, [])
+    monkeypatch.setattr("ssh_manager_app.file_picker.askopenfilename", lambda **kwargs: str(path))
+
+    def preview(dialog, accept=False):
+        assert isinstance(dialog, RestartImportPreview)
+        assert not dialog.grab_current()
+        assert dialog.tree.item("0", "values") == ("Node Zürich", "target.invalid  ·  Port 2244", "ops", "Lab")
+        if accept:
+            dialog.minsize(320, 240)
+            dialog.geometry("360x300")
+            dialog.update()
+            assert "ops  ·  target.invalid  ·  Port 2244" in dialog.details.get("1.0", "end-1c")
+            assert all(button.winfo_ismapped() for button in dialog.footer.winfo_children())
+            screenshot(dialog, "restart-template-import.png")
+            dialog.accept()
+        else:
+            dialog.destroy()
+
+    monkeypatch.setattr(window, "wait_window", preview)
+    window.import_transfer()
+    assert not app._app_sessions and not window.current_library()["items"]
+    monkeypatch.setattr(window, "wait_window", lambda dialog: preview(dialog, accept=True))
+    window.import_transfer()
+    assert [s.display_name for s in storage.load_app_sessions()] == ["Node Zürich"]
+    window.open_selected()
+    app.update()
+    key_launch = MagicMock()
+    monkeypatch.setattr("ssh_manager_app.dialogs_restart_access.deploy_restart_keys", key_launch)
+    window.install_ssh_keys()
+    targets = key_launch.call_args.args[2]
+    [(session, user, _)] = targets
+    assert (session.hostname, session.port, user, session.ssh_fixed_endpoint) == ("target.invalid", 2244, "ops", True)
+    screenshot(window, "restart-template-ssh-access.png")
+
+
+def test_ssh_access_results_show_full_error_and_allow_recovery_in_small_window(app, monkeypatch):
+    from ssh_manager_app.dialogs_restart_access import RestartAccessCheck
+    from ssh_manager_app.ssh_failures import SSH_AUTHENTICATION_HELP
+
+    session = app._app_sessions[0]
+    targets = [(session, "deploy", [])]
+    results = [("Anmeldung abgelehnt", SSH_AUTHENTICATION_HELP)]
+    monkeypatch.setattr("ssh_manager_app.dialogs_restart_access.run_worker", lambda _owner, _work, success, _failed: success(results))
+    deploy_keys = MagicMock()
+    monkeypatch.setattr("ssh_manager_app.dialogs_restart_access.deploy_restart_keys", deploy_keys)
+    window = RestartAccessCheck(app, app, targets, 1)
+    window.minsize(320, 240)
+    window.geometry("360x300")
+    app.update()
+    assert SSH_AUTHENTICATION_HELP in window.details.get("1.0", "end-1c")
+    assert all(button.winfo_ismapped() for button in window.footer.winfo_children())
+    window.install.invoke()
+    deploy_keys.assert_called_once_with(app, window, targets)
+
+
+def test_restart_authentication_error_offers_key_for_failed_account(app, monkeypatch, successful_preflight):
+    import time
+    from ssh_manager_app import mass_restart
+    from ssh_manager_app.actions_restart_templates import run_template
+    from ssh_manager_app.mass_restart import RestartResult
+    from ssh_manager_app.ssh_failures import SSH_AUTHENTICATION_HELP
+
+    first, _, third = app._app_sessions
+    item = new_template([first, third])
+    item["targets"][1]["user"] = "deploy"
+    targets = resolve_targets(item, app._app_sessions)
+    original_probe = mass_restart.check_restart_target
+
+    def preflight(session, *args):
+        return RestartResult("error", SSH_AUTHENTICATION_HELP) if session.key == third.key else original_probe(session, *args)
+
+    monkeypatch.setattr("ssh_manager_app.mass_restart.check_restart_target", preflight)
+    perform_reboot = MagicMock()
+    deploy_keys = MagicMock()
+    monkeypatch.setattr("ssh_manager_app.mass_restart.run_prepared_restart", perform_reboot)
+    monkeypatch.setattr("ssh_manager_app.dialogs_restart_access.deploy_restart_keys", deploy_keys)
+    progress = run_template(app, item, targets, "")
+    deadline = time.monotonic() + 5
+    while not progress._finished and time.monotonic() < deadline:
+        app.update()
+        time.sleep(0.01)
+    assert progress._finished
+    assert not progress.grab_current()
+    action = next(button for button in progress._stop_button.master.winfo_children()
+                  if button.cget("text").startswith("SSH-Key"))
+    action.invoke()
+    assert deploy_keys.call_args.args[2] == [targets[1]]
+    perform_reboot.assert_not_called()
+
+
 def test_organize_library_with_nested_folders_colors_and_multiple_templates(app, monkeypatch):
     from ssh_manager_app.shortcuts import ShortcutAction, ShortcutManager
 

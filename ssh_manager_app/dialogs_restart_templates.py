@@ -495,6 +495,7 @@ class RestartTemplatesDialog(AppWindow):
         self.original = None
         self.rows = []
         self.password_fields = []
+        self._exporting_transfer = False
         try:
             self.library = validate_library(deepcopy(app._initial_toolbar_search_texts.get("restart_templates", {"schema": 1, "items": []})))
         except ValueError as error:
@@ -541,6 +542,11 @@ class RestartTemplatesDialog(AppWindow):
         ttk.Button(buttons, text="Aus Auswahl erstellen", command=self.create).pack(side="left", padx=(0, 8))
         self.open_button = ttk.Button(buttons, text="Öffnen / bearbeiten", command=self.open_selected)
         self.open_button.pack(side="left")
+        transfer = ttk.Frame(self.library_frame)
+        transfer.pack(fill="x", pady=(0, 6))
+        ttk.Button(transfer, text="Vorlage importieren…", command=self.import_transfer).pack(side="left", padx=(0, 8))
+        self.export_transfer_button = ttk.Button(transfer, text="Vorlage exportieren…", command=self.export_transfer)
+        self.export_transfer_button.pack(side="left")
         organization = ttk.Frame(self.library_frame)
         organization.pack(fill="x")
         ttk.Button(organization, text="Neuer Ordner…", command=self.create_folder).pack(side="left", padx=(0, 8))
@@ -567,6 +573,7 @@ class RestartTemplatesDialog(AppWindow):
         templates = self.selected_templates()
         folder = self.selected_folder()
         self.open_button.configure(state="normal" if len(templates) == 1 else "disabled")
+        self.export_transfer_button.configure(state="normal" if len(templates) == 1 and not self._exporting_transfer else "disabled")
         self.organize_button.configure(state="normal" if folder or templates else "disabled",
                                        text="Verschieben…" if len(templates) > 1 else "Organisieren…")
         self.delete_button.configure(state="normal" if folder or len(templates) == 1 else "disabled")
@@ -574,6 +581,82 @@ class RestartTemplatesDialog(AppWindow):
     def refresh_library(self, *, reveal=()):
         self.list.refresh(self.library, reveal=reveal)
         self.update_library_buttons()
+
+    def export_transfer(self):
+        from .restart_template_transfer import build_transfer, write_transfer
+        from .file_picker import asksaveasfilename
+
+        selected = self.selected_templates()
+        if self._exporting_transfer or len(selected) != 1:
+            return
+        try:
+            library = self.current_library()
+            item = next((i for i in library["items"] if i["id"] == selected[0]), None)
+            if item is None:
+                raise ValueError("Die gewählte Vorlage wurde gelöscht.")
+            connections = deepcopy(all_connections(self.app))
+        except ValueError as error:
+            messagebox.showwarning("Vorlage nicht exportiert", str(error), parent=self)
+            return
+
+        def finish():
+            if owner_alive(self):
+                self._exporting_transfer = False
+                self.update_library_buttons()
+
+        def failed(error):
+            finish()
+            messagebox.showwarning("Vorlage nicht exportiert", str(error), parent=self)
+
+        def save_file(transfer):
+            try:
+                path = asksaveasfilename(parent=self, title="Neustart-Vorlage exportieren", defaultextension=".json",
+                                         initialfile="neustart-vorlage.json", filetypes=(("Neustart-Vorlage", "*.json"),))
+                if path and owner_alive(self):
+                    write_transfer(Path(path), transfer)
+                    self.status.set(f"„{item['name']}“ exportiert · {len(transfer['targets'])} Server")
+            except (OSError, ValueError) as error:
+                failed(error)
+            finally:
+                finish()
+
+        self._exporting_transfer = True
+        self.update_library_buttons()
+        run_worker(self, lambda: build_transfer(item, connections), save_file, failed)
+
+    @single_pending
+    def import_transfer(self):
+        from .actions_ui import build_visible_sessions
+        from .dialogs_restart_access import RestartImportPreview
+        from .file_picker import askopenfilename
+        from .restart_template_transfer import prepare_import, read_transfer
+        from .storage import save_restart_template_import
+
+        path = askopenfilename(parent=self, title="Neustart-Vorlage importieren", filetypes=(("Neustart-Vorlage", "*.json"),))
+        if not path or not owner_alive(self):
+            return
+        try:
+            transfer = read_transfer(Path(path))
+            _, preview_item, _ = prepare_import(transfer, self.current_library())
+            preview = RestartImportPreview(self, preview_item, transfer)
+            if not wait_for_window(self, preview) or not preview.result:
+                return
+            current_library = self.current_library()
+            library, item, sessions = prepare_import(transfer, current_library)
+            if item["name"] != preview_item["name"]:
+                raise ValueError("Die Vorlagenliste hat sich geändert. Bitte den Import erneut öffnen.")
+            all_sessions = [*self.app._app_sessions, *sessions]
+            save_restart_template_import(self.app._app_sessions, current_library, library, sessions)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Vorlage nicht importiert", str(error), parent=self)
+            return
+        self.app._app_sessions = all_sessions
+        self.app._initial_toolbar_search_texts["restart_templates"] = deepcopy(library)
+        self.app._sessions = build_visible_sessions(self.app)
+        self.app._tree.refresh(self.app._sessions)
+        self.library = library
+        self.refresh_library(reveal=((item["id"], False),))
+        self.status.set(f"„{item['name']}“ importiert · {len(sessions)} Server · SSH-Zugang im Editor prüfen")
 
     def sync_library(self, _event=None):
         if self.notebook.select() != str(self.library_frame):
@@ -834,6 +917,11 @@ class RestartTemplatesDialog(AppWindow):
             ttk.Button(left, text="Als Skript exportieren…", command=self.export_script).pack(side="left", padx=6)
             ttk.Button(right, text="Vorschau und starten…", command=self.preview, style="Accent.TButton").pack(side="right")
 
+        access = ttk.Frame(self.editor)
+        access.pack(side="bottom", fill="x", pady=(6, 0), before=scroll)
+        ttk.Button(access, text="SSH-Zugang prüfen…", command=self.check_ssh_access).pack(side="left")
+        ttk.Button(access, text="SSH-Key für alle hinzufügen…", command=self.install_ssh_keys).pack(side="left", padx=6)
+
         def fit_footer(event):
             compact = event.width < left.winfo_reqwidth() + right.winfo_reqwidth()
             if right.grid_info()["row"] != int(compact):
@@ -1003,7 +1091,8 @@ class RestartTemplatesDialog(AppWindow):
                 "max_parallel": self.template["max_parallel"], "password_per_connection": self.password_per_connection.get()}
         item.update({field: self.template[field] for field in ("folder", "color") if field in self.template})
         item["targets"] = [
-            {"key": target["key"], "label": target["label"], "user": user.get().strip(), "checks": checks.values()}
+            {**{field: target[field] for field in ("key", "label", "endpoint") if field in target},
+             "user": user.get().strip(), "checks": checks.values()}
             for target, (user, checks) in zip(self.template["targets"], self.rows)
         ]
         item["mode"] = next(key for key, label in MODE_LABELS.items() if label == self.options["mode"].get())
@@ -1022,6 +1111,39 @@ class RestartTemplatesDialog(AppWindow):
             except ValueError as error:
                 raise ValueError("Parallelität und Wartezeiten müssen ganze Zahlen sein.") from error
         return item
+
+    def ssh_targets(self):
+        targets = {"targets": [{**target, "user": user.get().strip(), "checks": []}
+                               for target, (user, _checks) in zip(self.template["targets"], self.rows)]}
+        if not targets["targets"]:
+            raise ValueError("Mindestens einen Server hinzufügen.")
+        from .ssh_utils import connection_value
+        for target in targets["targets"]:
+            if not target["user"]:
+                raise ValueError(f"Benutzer fehlt: {target['label']}")
+            connection_value(target["user"], "Benutzer")
+        return resolve_targets(targets, all_connections(self.app))
+
+    @single_pending
+    def check_ssh_access(self):
+        from .dialogs_restart_access import RestartAccessCheck
+        try:
+            targets = self.ssh_targets()
+        except ValueError as error:
+            messagebox.showwarning("SSH-Zugang nicht geprüft", str(error), parent=self)
+            return
+        window = RestartAccessCheck(self, self.app, targets, len(targets))
+        wait_for_window(self, window)
+
+    @single_pending
+    def install_ssh_keys(self):
+        from .dialogs_restart_access import deploy_restart_keys
+        try:
+            targets = self.ssh_targets()
+        except ValueError as error:
+            messagebox.showwarning("SSH-Key nicht übertragen", str(error), parent=self)
+            return
+        deploy_restart_keys(self.app, self, targets)
 
     @single_pending
     def export_script(self):
@@ -1102,7 +1224,7 @@ class RestartTemplatesDialog(AppWindow):
 
         index = self.target_table.rows.index(row)
         user, checks = self.rows[index]
-        target_key = self.template["targets"][index]["key"]
+        target = self.template["targets"][index]
         field_row, unit, want = field
         unit_name = unit.get()
 
@@ -1112,13 +1234,8 @@ class RestartTemplatesDialog(AppWindow):
         def prepare_probe(settings):
             if not still_current():
                 raise ValueError("Dienst oder Vorlage wurde geändert. Bitte Einstellungen erneut öffnen.")
-            matches = [session for session in all_connections(self.app) if session.key == target_key]
-            if len(matches) != 1:
-                raise ValueError("Für die Abfrage wird eine eindeutige aktuelle SSH-Verbindung benötigt.")
             username = connection_value(user.get().strip(), "Benutzer")
-            session = deepcopy(matches[0])
-            if session.is_ssh_config_session:
-                session.ssh_user_override = username
+            [(session, _, _)] = resolve_targets({"targets": [{**target, "user": username}]}, all_connections(self.app))
             return partial(inspect_wildfly_deployments, session, username, unit_name, settings)
 
         dialog = WildFlyCheckDialog(self, unit_name, checks.wildfly.get(field_row), prepare_probe)
@@ -1129,12 +1246,13 @@ class RestartTemplatesDialog(AppWindow):
     def browse(self, index):
         target = self.template["targets"][index]
         user, checks = self.rows[index]
-        matches = [s for s in all_connections(self.app) if s.key == target["key"]]
-        if len(matches) != 1 or not user.get().strip():
-            messagebox.showwarning("Servicebrowser", "Zuerst eindeutige aktuelle Verbindung und Benutzer festlegen.", parent=self)
+        from .ssh_utils import connection_value
+        try:
+            requested_user = connection_value(user.get().strip(), "Benutzer")
+            [(session, _, _)] = resolve_targets({"targets": [{**target, "user": requested_user}]}, all_connections(self.app))
+        except ValueError as error:
+            messagebox.showwarning("Servicebrowser", str(error), parent=self)
             return
-        session = matches[0]
-        requested_user = user.get().strip()
         def apply(names):
             if not checks.winfo_exists() or user.get().strip() != requested_user:
                 messagebox.showwarning("Dienstauswahl verworfen", "Vorlage, Server oder Benutzer wurde während der Abfrage geändert. Bitte Dienste erneut auswählen.", parent=self)
@@ -1144,7 +1262,7 @@ class RestartTemplatesDialog(AppWindow):
                 if name not in existing:
                     checks.add(name)
             self._bind_scroll(checks)
-        picker = ServicePicker(self, session, user.get().strip(), apply)
+        picker = ServicePicker(self, session, requested_user, apply)
         self.wait_window(picker)
 
     def persist(self, library, *, reveal=()):

@@ -8,6 +8,7 @@ from .dialogs_restart import ServerRestartProgressDialog
 from .errors import record_failure
 from .mass_restart import MassRestartRun
 from .restart_templates import validate_template
+from .ssh_failures import SSH_AUTHENTICATION_HELP
 from .window_policy import owner_alive
 
 
@@ -69,6 +70,11 @@ def run_template(app, template, targets, password):
         if run.done:
             if visible:
                 progress.finish()
+                failed = [targets[index] for index, result in {**run.preflights, **run.results}.items()
+                          if result.status == "error" and SSH_AUTHENTICATION_HELP in result.detail]
+                if failed:
+                    from .dialogs_restart_access import deploy_restart_keys
+                    progress.offer_ssh_key_install(lambda: deploy_restart_keys(app, progress, failed))
         elif owner_alive(app):
             app.after(80, pump)
     pump()

@@ -301,6 +301,21 @@ def save_local_undo_state(sessions, notes, expanded, colors, toolbar):
     _recent_baselines[_STATE_FILE] = list((toolbar or {}).get("recent_sessions", []))
 
 
+@_state_locked
+def save_restart_template_import(current_sessions, current_library, library, new_sessions):
+    """Store the new template and its connections in the same recoverable transaction."""
+    from .restart_templates import validate_library
+
+    expanded, colors, toolbar = load_ui_state()
+    disk_library = validate_library(toolbar.get("restart_templates", {"schema": 1, "items": []}))
+    disk_sessions = load_app_sessions()
+    if disk_library != current_library or disk_sessions != current_sessions:
+        raise ValueError("Vorlagen oder Verbindungen wurden in einer anderen App-Instanz geändert. "
+                         "SSH Manager neu öffnen und den Import wiederholen.")
+    toolbar["restart_templates"] = validate_library(library)
+    save_local_undo_state([*disk_sessions, *new_sessions], load_notes(), expanded, colors, toolbar)
+
+
 def load_settings() -> AppSettings:
     _recover_app_restore()
     try:

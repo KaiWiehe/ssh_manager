@@ -316,6 +316,10 @@ class ServerRestartProgressDialog(AppWindow):
         self._stop_button.configure(text="Schließen", command=self.destroy, style="Accent.TButton")
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
+    def offer_ssh_key_install(self, command) -> None:
+        ttk.Button(self._stop_button.master, text="SSH-Key für abgelehnte Ziele…",
+                   command=command).pack(side="left")
+
     def _on_stop(self) -> None:
         if self._finished:
             clear_password_fields(self)

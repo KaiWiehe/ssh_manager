@@ -25,10 +25,22 @@ def ssh_argv(session: Session, user: str | None = None, options: list[str] | Non
     else:
         host = connection_value(session.hostname, "Hostname")
         effective_user = (user or session.username).strip()
-        target = f"{connection_value(effective_user, 'Benutzer')}@{host}" if effective_user else host
-        if session.port != 22:
-            args.extend(["-p", str(valid_port(session.port))])
+        if session.ssh_fixed_endpoint:
+            args.extend(fixed_endpoint_args(host, session.port, effective_user))
+            target = host
+        else:
+            target = f"{connection_value(effective_user, 'Benutzer')}@{host}" if effective_user else host
+            if session.port != 22:
+                args.extend(["-p", str(valid_port(session.port))])
     return [*args, "--", target]
+
+
+def fixed_endpoint_args(host: str, port: int, user: str) -> list[str]:
+    args = ["-o", f"HostName={connection_value(host)}", "-o", "CanonicalizeHostname=no",
+            "-o", "ProxyCommand=none", "-p", str(valid_port(port))]
+    if user:
+        args.extend(["-o", f"User={connection_value(user, 'Benutzer')}"])
+    return args
 
 
 def valid_port(value: int) -> int:

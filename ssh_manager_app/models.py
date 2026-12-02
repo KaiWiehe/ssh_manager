@@ -21,6 +21,7 @@ class Session:
     source: str = "winscp"
     legacy_key: str = ""
     ssh_user_override: str = ""
+    ssh_fixed_endpoint: bool = False
 
     @property
     def folder_key(self) -> str:

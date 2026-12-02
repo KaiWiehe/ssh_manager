@@ -234,19 +234,27 @@ class SshCopyIdDialog(AppWindow):
     Nach Schließen: self.result = (key_filename, user) oder None (Abbrechen).
     """
 
-    def __init__(self, parent: tk.Tk, target_count: int = 1, quick_users: list[str] | None = None, default_user: str = DEFAULT_USER):
+    _targets: list[str] | None = None
+
+    def __init__(self, parent: tk.Tk, target_count: int = 1, quick_users: list[str] | None = None,
+                 default_user: str = DEFAULT_USER, *, targets: list[str] | None = None):
         super().__init__(parent)
         install_context_help(self, "sshkeys")
         self.title("SSH Key übertragen")
         self.resizable(False, False)
         self.result: tuple[str, str] | None = None
         self._target_count = target_count
+        self._targets = targets
         self._quick_users, self._default_user = resolve_user_dialog_defaults(quick_users, default_user)
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
 
         self._build()
-        self._center_on_parent(parent)
+        if targets is None:
+            self._center_on_parent(parent)
+        else:
+            self.resizable(True, True)
+            fit_window_to_parent(self, parent, 685, 470)
 
         self.bind("<Return>", lambda _: self._on_ok())
         self.bind("<Escape>", lambda _: self._on_cancel())
@@ -257,7 +265,7 @@ class SshCopyIdDialog(AppWindow):
         frame.columnconfigure(1, weight=1)
 
         # Info bei mehreren Zielen
-        if self._target_count > 1:
+        if self._targets is None and self._target_count > 1:
             ttk.Label(
                 frame,
                 text=f"Key wird auf {self._target_count} Host(s) übertragen.",
@@ -273,9 +281,34 @@ class SshCopyIdDialog(AppWindow):
         )
         key_cb.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=(0, 4))
         if not pub_keys:
-            ttk.Label(frame, text="Keine *.pub-Dateien in ~/.ssh gefunden.", style="Error.TLabel").grid(
-                row=2, column=0, columnspan=2, sticky="w"
-            )
+            missing = ("Kein öffentlicher SSH-Schlüssel in ~/.ssh gefunden. Zuerst ein lokales Schlüsselpaar erzeugen."
+                       if self._targets is not None
+                       else "Keine *.pub-Dateien in ~/.ssh gefunden.")
+            missing_label = ttk.Label(frame, text=missing, style="Error.TLabel", wraplength=560)
+            missing_label.grid(row=2, column=0, columnspan=2, sticky="ew")
+            if self._targets is not None:
+                missing_label.bind("<Configure>", lambda event: missing_label.configure(wraplength=min(event.width, 560)), add="+")
+
+        if self._targets is not None:
+            hint = ttk.Label(frame, wraplength=560, justify="left", text=(
+                "Der öffentliche Schlüssel wird für die folgenden Konten installiert. Das Terminal kann nach "
+                "einem vorhandenen SSH-Zugang fragen. Einen unbekannten Hostschlüssel erst nach Abgleich "
+                "mit einem vertrauenswürdigen Fingerabdruck bestätigen."
+            ))
+            hint.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 4))
+            hint.bind("<Configure>", lambda event: hint.configure(wraplength=min(event.width, 560)), add="+")
+            preview = scrolledtext.ScrolledText(frame, width=70, height=min(len(self._targets) + 1, 12), wrap="word")
+            preview.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=(0, 10))
+            frame.rowconfigure(4, weight=1)
+            preview.insert("1.0", "\n".join(self._targets))
+            preview.configure(state="disabled")
+            buttons = ttk.Frame(frame)
+            buttons.grid(row=7, column=0, columnspan=2, sticky="e")
+            ttk.Button(buttons, text="Schlüssel übertragen", command=self._on_ok,
+                       state="normal" if pub_keys else "disabled").pack(side="left", padx=4)
+            ttk.Button(buttons, text="Abbrechen", command=self._on_cancel).pack(side="left")
+            key_cb.focus_set()
+            return
 
         # Benutzer
         ttk.Label(frame, text="Quickselect:").grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 4))
@@ -299,6 +332,16 @@ class SshCopyIdDialog(AppWindow):
         key = self._key_var.get().strip()
         if not key:
             messagebox.showwarning("Kein Key", "Bitte einen Public Key auswählen.", parent=self)
+            return
+        if self._targets is not None:
+            from .core import public_key_for_copy
+            try:
+                public_key_for_copy(key)
+            except ValueError as error:
+                messagebox.showwarning("SSH-Schlüssel nicht ausgewählt", str(error), parent=self)
+                return
+            self.result = (key, "")
+            self.destroy()
             return
         user = self._user_var.get().strip()
         if not user:

@@ -11,7 +11,7 @@ import time
 from typing import Protocol
 
 from .ssh_failures import SSH_AUTHENTICATION_HELP, ssh_authentication_failed
-from .ssh_utils import connection_value
+from .ssh_utils import connection_value, fixed_endpoint_args
 from .wildfly_deployments import validate_wildfly_settings
 
 
@@ -105,6 +105,8 @@ def _ssh_args(session: SshTarget, user: str, connect_timeout: int = 5, *, strict
             args.extend(["-l", connection_value(session.ssh_user_override)])
         args.extend(["--", connection_value(session.display_name)])
         return args
+    if getattr(session, "ssh_fixed_endpoint", False):
+        return [*args, *fixed_endpoint_args(session.hostname, session.port, user), "--", connection_value(session.hostname)]
     if session.port and session.port != 22:
         args.extend(["-p", str(session.port)])
     args.extend(["--", f"{connection_value(user)}@{connection_value(session.hostname)}"])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .terminal_ui import launch_built_command_ui, run_terminal_ui
 
-from .window_policy import single_pending
+from .window_policy import owner_alive, single_pending
 
 from .window_policy import messagebox
 
@@ -121,19 +121,29 @@ def quick_connect_session(app, session: Session) -> None:
 
 
 @single_pending
-def deploy_ssh_key(app, sessions: list[Session]) -> None:
+def deploy_ssh_key(app, sessions: list[Session], *, target_users: dict[str, str] | None = None, owner=None) -> None:
     """Öffnet den ssh-copy-id Dialog und startet den Key-Transfer im Terminal."""
-    dialog = SshCopyIdDialog(app, target_count=len(sessions), quick_users=list(app.settings.quick_users), default_user=app.settings.default_user)
+    owner = owner if owner is not None else app
+    preview = {}
+    if target_users is not None:
+        preview["targets"] = [
+            f"{s.display_name}  ·  {target_users[s.key]}@{s.display_name if s.is_ssh_config_session else s.hostname}"
+            + (" (SSH-Alias)" if s.is_ssh_config_session else f"  ·  Port {s.port}") for s in sessions
+        ]
+    dialog = SshCopyIdDialog(owner, target_count=len(sessions), quick_users=list(app.settings.quick_users),
+                             default_user=app.settings.default_user, **preview)
     app.wait_window(dialog)
-    if dialog.result is None:
+    if dialog.result is None or not owner_alive(owner):
         return
     key_filename, user = dialog.result
     from .operation_results import create_job, track_results
     job = None
     try:
-        job = create_job(app, sessions, "SSH-Key verteilen", lambda failed: deploy_ssh_key(app, failed))
+        job = create_job(app, sessions, "SSH-Key verteilen",
+                         lambda failed: deploy_ssh_key(app, failed, target_users=target_users))
         with track_results(job):
-            cmd = build_ssh_copy_id_command(sessions, key_filename, user, terminal_settings=app.settings.windows_terminal)
+            options = {"target_users": target_users} if target_users is not None else {}
+            cmd = build_ssh_copy_id_command(sessions, key_filename, user, terminal_settings=app.settings.windows_terminal, **options)
         launch_built_command_ui(
             app,
             cmd,

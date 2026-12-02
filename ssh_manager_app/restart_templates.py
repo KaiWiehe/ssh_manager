@@ -105,6 +105,13 @@ def validate_template(item, *, runnable=False):
             normalized.append(value)
         seen.add(key)
         result["targets"].append({"key": key, "label": label, "user": user.strip(), "checks": normalized})
+        if "endpoint" in target:
+            endpoint = target["endpoint"]
+            if not isinstance(endpoint, dict):
+                raise ValueError("Ungültiger importierter SSH-Endpunkt.")
+            from .port_checks import target as validate_host_port
+            host, port = validate_host_port(endpoint.get("host"), endpoint.get("port"))
+            result["targets"][-1]["endpoint"] = {"host": host, "port": port}
         if "password_protected" in target:
             result["targets"][-1]["password_protected"] = validate_sealed(target["password_protected"])
     return result
@@ -161,6 +168,12 @@ def resolve_targets(template, sessions):
         if len(matches) != 1:
             raise ValueError(f"Verbindung fehlt oder ist nicht eindeutig: {target['label']}. Bitte ersetzen oder entfernen.")
         session = replace(matches[0])
+        if endpoint := target.get("endpoint"):
+            if (session.source != "app" or session.hostname.casefold() != endpoint["host"].casefold()
+                    or session.port != endpoint["port"]):
+                raise ValueError(f"SSH-Ziel wurde seit dem Import geändert: {target['label']}. "
+                                 "Bitte die Verbindung prüfen und erneut hinzufügen.")
+            session.ssh_fixed_endpoint = True
         # Only this run explicitly overrides the alias user; regular SSH actions keep their rules.
         session.ssh_user_override = target["user"] if session.is_ssh_config_session else ""
         resolved.append((session, target["user"], deepcopy(target["checks"])))
@@ -168,4 +181,5 @@ def resolve_targets(template, sessions):
 
 
 def target_fingerprint(resolved):
-    return [(s.key, s.display_name, s.hostname, s.port, s.source, user, checks) for s, user, checks in resolved]
+    return [(s.key, s.display_name, s.hostname, s.port, s.source, s.ssh_fixed_endpoint, user, checks)
+            for s, user, checks in resolved]

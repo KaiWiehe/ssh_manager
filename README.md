@@ -532,6 +532,30 @@ weist ihr eine Farbe zu, etwa Grün für Test oder Rot für Live. Ordner können
 Unterordner enthalten. Markiere mehrere Vorlagen mit Strg oder Umschalt und
 verschiebe sie gemeinsam. Ohne Ordner erscheinen Vorlagen auf der obersten Ebene.
 
+**Neustart-Vorlage auf einen anderen Rechner übertragen**
+
+Im Reiter **Vorlagen** eine gespeicherte Vorlage markieren und **Vorlage exportieren…**
+wählen. Auf dem zweiten Rechner **Vorlage importieren…** öffnen und die Zielvorschau
+bestätigen. Der Import erstellt eigene App-Verbindungen mit den ursprünglichen Namen
+und Verbindungsordnern. Host, Port, SSH-Benutzer, Reihenfolge, Dienste und Ablauf werden
+übernommen. Gleichnamige vorhandene Verbindungen werden nicht verwendet oder geändert.
+Die Vorlage erscheint auf der obersten Ebene. Bei einem vorhandenen Vorlagennamen
+bekommt die Kopie einen Namenszusatz.
+
+Direkt auflösbare SSH-Aliase werden als Host und Port übertragen. Ziele mit `ProxyJump`,
+`ProxyCommand` oder einem abweichenden `HostKeyAlias` blockieren den Export mit einem
+Hinweis zum betroffenen Server. Die Datei enthält keine SSH-Schlüssel, Passwörter oder
+lokalen SSH-Einstellungen (z. B. Schlüsselpfade). Falls sudo ein Passwort verlangt,
+das Passwort auf dem zweiten Rechner neu eingeben.
+
+Im Editor **SSH-Zugang prüfen…** wählen, um die Anmeldung für jeden Vorlagenbenutzer
+vorab zu testen. Die Prüfung unterscheidet abgelehnte Anmeldung, fehlendes SSH-Vertrauen
+und Verbindungsfehler. Mit **SSH-Key für alle hinzufügen…** einen lokalen
+öffentlichen Schlüssel für die in der Vorschau gezeigten Konten übertragen. Bei einer
+abgelehnten Anmeldung bietet das Ergebnis dieselbe Aktion für die betroffenen Ziele an.
+Zur Installation braucht `ssh-copy-id` ein lokales Schlüsselpaar und einen bereits erlaubten Zugang. Prüfe bei Bedarf
+VPN/DNS, den Hostschlüssel des Zielservers und separat die sudo-Berechtigung für den Reboot.
+
 **Server hinzufügen…** öffnet den Verbindungsbaum mit den vorhandenen Ordnerpfaden.
 Suche nach Name, Hostname oder Ordner, hake die Server an und übernimm sie gesammelt.
 Häkchen bleiben beim Wechsel des Suchbegriffs erhalten.

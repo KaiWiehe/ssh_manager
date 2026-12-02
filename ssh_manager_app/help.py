@@ -376,6 +376,12 @@ Server links anhaken und Aktionen → Massen-Neustarts öffnen. „Aus Auswahl e
 Vorlagen organisieren
 Unter „Vorlagen“ mit „Neuer Ordner…“ einen Bereich erstellen. Einen übergeordneten Ordner auswählen, um einen Unterordner anzulegen. Mit „Organisieren…“ Ordner umbenennen und verschieben oder eine Vorlage einem Ordner zuweisen. Ordner und Vorlagen haben je eine eigene Farbe, zum Beispiel Grün für Test oder Rot für Live. Mit Strg oder Umschalt mehrere Vorlagen für „Verschieben…“ markieren. Vorlagen ohne Ordner liegen auf der obersten Ebene. Die Ordner und Farben stehen in beiden Vorlagenansichten und im App-Backup zur Verfügung.
 
+Vorlage auf einen anderen Rechner übertragen
+Unter „Vorlagen“ die gespeicherte Vorlage markieren und „Vorlage exportieren…“ wählen. Auf dem zweiten Rechner „Vorlage importieren…“ wählen und die Liste mit Servernamen, Zieladressen, Ports und Benutzern bestätigen. Die eigene App-Verbindung je Ziel behält auch den Verbindungsordner. Vorlagenname und Farbe, Reihenfolge, Dienste und Ablauf werden übernommen. Bei Namenskonflikten erhält die Vorlage einen Zusatz. Direkt auflösbare SSH-Aliase werden als Host und Port exportiert. ProxyJump, ProxyCommand und HostKeyAlias erfordern lokale Konfiguration und führen zu einer Meldung. Die Datei enthält keine privaten oder öffentlichen Schlüssel und keine sudo-Passwörter. Benötigte sudo-Passwörter lokal neu eingeben.
+
+SSH-Zugang und öffentlichen Schlüssel einrichten
+„SSH-Zugang prüfen…“ testet die nichtinteraktive Anmeldung für jeden Vorlagenbenutzer mit strikter Hostschlüsselprüfung. Abgelehnte Anmeldungen werden mit einem Hinweis auf lokalen Schlüssel bzw. SSH-Agent und freigeschalteten Schlüssel auf dem Zielserver angezeigt. „SSH-Key für alle hinzufügen…“ wählt die .pub-Datei eines lokalen Schlüsselpaars aus ~/.ssh und verwendet pro Ziel den Benutzer aus der Vorschau. Nach abgelehnter Anmeldung steht „SSH-Key für abgelehnte Ziele…“ im Prüfergebnis und im Neustartergebnis zur Verfügung. Die Übertragung benötigt im Terminal einen bereits erlaubten SSH-Zugang und einen vertrauenswürdig geprüften Hostschlüssel. Anschließend den SSH-Zugang erneut prüfen. SSH-Vertrauen und sudo-Berechtigung separat beachten.
+
 Server hinzufügen
 „Server hinzufügen…“ öffnet den Verbindungsbaum mit den ursprünglichen Ordnerpfaden. Das Suchfeld findet Namen, Hostnamen und Ordner. Server anhaken und gesammelt übernehmen. Die Häkchen bleiben bei wechselnden Suchbegriffen erhalten. Im Hauptfenster bleibt deine eigene Auswahl bestehen.
 

@@ -41,6 +41,7 @@ IDENTITY_COMMAND = (
 IDENTITY_CHANGED = 79
 REBOOT_COMMAND = "reboot"
 PROBE_TIMEOUT = 8
+SSH_HOST_KEY_HELP = "SSH-Hostschlüssel nicht verifiziert. Vertrauenswürdig hinterlegten Schlüssel für Ziel und Sprunghost prüfen."
 WILDFLY_PROBE_TIMEOUT = 15
 REBOOT_REQUEST_TIMEOUT = 20
 
@@ -194,7 +195,7 @@ def _ssh_verification_error(result):
     error = result.stderr.casefold()
     if any(marker in error for marker in ("host key verification failed", "remote host identification has changed",
                                           "requested strict checking", "host key is revoked")):
-        return "SSH-Hostschlüssel nicht verifiziert. Vertrauenswürdig hinterlegten Schlüssel für Ziel und Sprunghost prüfen."
+        return SSH_HOST_KEY_HELP
     if ssh_authentication_failed(result.returncode, result.stderr):
         return SSH_AUTHENTICATION_HELP
     return ""

@@ -60,6 +60,8 @@ def render_restart_script(template, resolved, *, common_password_required, targe
             target["alias"] = session.display_name
         else:
             target.update(host=session.hostname, port=session.port)
+            if session.ssh_fixed_endpoint:
+                target["fixed_endpoint"] = True
         target["services"] = {
             check["unit"]: {"expected": check["expected"], "wildfly": check["wildfly"]}
             if "wildfly" in check else check["expected"] for check in checks
@@ -80,7 +82,7 @@ def render_restart_script(template, resolved, *, common_password_required, targe
     windows_imports, windows_jobs = _standalone_module("restart_winjob.py")
     imports = "\n".join(sorted(set(runtime_imports + console_imports + terminal_imports + mass_imports
                                    + windows_imports + wildfly_imports)))
-    identifiers = _helpers("ssh_utils.py", "connection_value", "valid_port")
+    identifiers = _helpers("ssh_utils.py", "connection_value", "fixed_endpoint_args", "valid_port")
     authentication = _helpers("ssh_failures.py", "SSH_AUTHENTICATION_HELP", "ssh_authentication_failed")
     target_lines = "\n".join(indent(_mapping_literal(target), "    ") + "," for target in targets)
     settings = _mapping_literal(plan)

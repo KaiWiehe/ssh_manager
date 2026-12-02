@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -742,6 +743,30 @@ def _public_key_filename(value: str) -> str:
     return value
 
 
+def public_key_for_copy(filename: str) -> Path:
+    path = _SSH_CONFIG_FILE.parent / _public_key_filename(filename)
+    if any(char in path.as_posix() for char in '"$`\\'):
+        raise ValueError("Pfad zum SSH-Schlüssel enthält Zeichen, die ssh-copy-id nicht sicher verarbeiten kann.")
+    if not path.is_file() or not path.with_suffix("").is_file():
+        raise ValueError("ssh-copy-id benötigt ein lokales Schlüsselpaar in ~/.ssh. "
+                         "Zum öffentlichen Schlüssel (.pub) muss auch die zugehörige Datei ohne .pub vorhanden sein.")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(16385)
+        if len(data) > 16384:
+            raise ValueError
+        [line] = data.splitlines()
+        key_type, encoded, *_comment = line.split(maxsplit=2)
+        wire = base64.b64decode(encoded, validate=True)
+        type_size = int.from_bytes(wire[:4], "big")
+        if (not key_type.startswith((b"ssh-", b"ecdsa-", b"sk-")) or type_size != len(key_type)
+                or wire[4:4 + type_size] != key_type or len(wire) <= 4 + type_size):
+            raise ValueError
+    except (OSError, ValueError):
+        raise ValueError("Die .pub-Datei muss genau einen öffentlichen OpenSSH-Schlüssel enthalten.") from None
+    return path
+
+
 def _remove_key_remote_script() -> str:
     return "\n".join([
         'set -u',
@@ -757,27 +782,41 @@ def _remove_key_remote_script() -> str:
 
 
 @managed_scripts
-def _build_key_command(sessions: list[Session], key_filename: str, user: str, settings: WindowsTerminalSettings, *, remove: bool) -> TerminalCommand:
+def _build_key_command(sessions: list[Session], key_filename: str, user: str, settings: WindowsTerminalSettings, *,
+                       remove: bool, target_users: dict[str, str] | None = None) -> TerminalCommand:
     key = _public_key_filename(key_filename)
-    connection_value(user, "Benutzer")
+    public_key = public_key_for_copy(key) if target_users is not None else None
+    if target_users is None:
+        connection_value(user, "Benutzer")
     git_bash = _find_git_bash()
     tabs = []
     for session in sessions:
-        argv = ssh_argv(session, user)
+        login = user if target_users is None else connection_value(target_users[session.key], "Benutzer")
+        argv = ssh_argv(session, login)
         key_path = '\"$HOME/.ssh/\"' + _shell_single_quote(key)
         if remove:
             inner = shell_command(argv) + ' ' + _shell_single_quote(_remove_key_remote_script()) + ' < ' + key_path
+        elif target_users is not None:
+            options = argv[1:-2]
+            if session.is_ssh_config_session:
+                options = ["-o", f"User={login}"]
+            options += ["-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
+                        "-o", "ControlPath=none", "-o", "ControlMaster=no", "-o", "PermitLocalCommand=no"]
+            inner = shell_command(["ssh-copy-id", "-i", public_key.as_posix(), *options, "--", argv[-1]])
         else:
             port = f" -p {valid_port(session.port)}" if session.port != 22 else ""
             inner = 'ssh-copy-id -i ' + key_path + port + ' -- ' + _shell_single_quote(argv[-1])
         content = '#!/usr/bin/env bash\ntrap \'rm -f "$0"\' EXIT\n' + inner + '\nstatus=$?\nif [ $status -eq 0 ]; then echo OK; else echo FEHLER; fi\nread\nexit $status\n'
         path = _write_temp_bash_script("ssh_key_", "\n".join(result_lines(content.splitlines(), session)) + "\n")
-        tabs.append(_make_tab(session, user, [git_bash, path], settings))
+        tabs.append(_make_tab(session, login, [git_bash, path], settings))
     return TerminalCommand(tabs)
 
 
-def build_ssh_copy_id_command(sessions: list[Session], key_filename: str, user: str, terminal_settings: WindowsTerminalSettings | None = None) -> TerminalCommand:
-    return _build_key_command(sessions, key_filename, user, terminal_settings or WindowsTerminalSettings(), remove=False)
+def build_ssh_copy_id_command(sessions: list[Session], key_filename: str, user: str,
+                              terminal_settings: WindowsTerminalSettings | None = None, *,
+                              target_users: dict[str, str] | None = None) -> TerminalCommand:
+    return _build_key_command(sessions, key_filename, user, terminal_settings or WindowsTerminalSettings(),
+                              remove=False, target_users=target_users)
 
 
 def build_ssh_remove_key_command(sessions: list[Session], key_filename: str, user: str, terminal_settings: WindowsTerminalSettings | None = None) -> TerminalCommand:

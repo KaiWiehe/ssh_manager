@@ -85,6 +85,7 @@ class RestartTarget:
     alias: str
     checks: list[dict]
     sudo_password_required: bool
+    ssh_fixed_endpoint: bool = False
 
     @property
     def display_name(self):
@@ -145,7 +146,10 @@ def validate_plan(plan, targets):
         needs_password = target.get("sudo_password_required", False)
         if type(needs_password) is not bool:
             raise ValueError(f"Ziel {index}: sudo_password_required muss True oder False sein.")
-        validated.append(RestartTarget(label, user, host, port, alias, checks, needs_password))
+        fixed_endpoint = target.get("fixed_endpoint", False)
+        if type(fixed_endpoint) is not bool or (fixed_endpoint and alias):
+            raise ValueError(f"Ziel {index}: Ein fester Endpunkt benötigt einen direkten Host.")
+        validated.append(RestartTarget(label, user, host, port, alias, checks, needs_password, fixed_endpoint))
     duplicate_restart_targets([(target, target.user, target.checks) for target in validated])
     return validated
 
