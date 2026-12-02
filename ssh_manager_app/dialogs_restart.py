@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
 import threading
 import tkinter as tk
 from .window_policy import AppWindow
-from tkinter import scrolledtext, ttk
+from tkinter import font, scrolledtext, ttk
 from .window_policy import messagebox
 
 from .secret_scripts import clear_password_fields
@@ -234,9 +235,11 @@ class ServerRestartProgressDialog(AppWindow):
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
         self._summary_var = tk.StringVar(value=f"Neustart läuft… 0 von {len(session_users)} abgeschlossen")
-        ttk.Label(header, textvariable=self._summary_var, style="DialogTitle.TLabel").grid(row=0, column=0, sticky="w")
+        self._summary_label = ttk.Label(header, textvariable=self._summary_var, style="DialogTitle.TLabel", justify="left")
+        self._summary_label.grid(row=0, column=0, sticky="w")
         hint = "Nach SSH wird zusätzlich geprüft: " + self._service if self._service else "Nach dem Neustart wird die SSH-Rückkehr geprüft."
-        ttk.Label(header, text=hint, style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(3, 8))
+        self._hint = ttk.Label(header, text=hint, style="Muted.TLabel")
+        self._hint.grid(row=1, column=0, sticky="w", pady=(3, 8))
         self._progress = ttk.Progressbar(header, mode="indeterminate")
         self._progress.grid(row=2, column=0, sticky="ew")
         self._progress.start(12)
@@ -338,3 +341,158 @@ class ServerRestartProgressDialog(AppWindow):
 
     def _center_on_parent(self, parent: tk.Tk) -> None:
         fit_window_to_parent(self, parent, 1020, 650, min_width=680, min_height=420)
+
+
+class MassRestartProgressDialog(ServerRestartProgressDialog):
+    """Keep admission, boot evidence and service results visible independently."""
+
+    def __init__(self, parent, name, targets):
+        super().__init__(parent, [(session, user) for session, user, _ in targets], "")
+        self.title("Massen-Neustart · " + name)
+        self._name = name
+        self._targets = targets
+        self._started_at = datetime.now().astimezone()
+        self._results = {}
+        self._rechecks = {}
+        self._summary_var.set("Start wird erneut geprüft · 0 Neustarts ausgelöst")
+        self._summary_label.grid_configure(sticky="ew")
+        self._summary_label.bind("<Configure>", lambda event: self._summary_label.configure(wraplength=event.width), add="+")
+        self._hint.configure(text="Nachweis je Server: Neustartanforderung, neuer Boot und konfigurierte Sollzustände.")
+        self._stop_button.configure(text="Überwachung beenden")
+        columns = (
+            ("host", "Server", 150), ("user", "Benutzer", 80), ("status", "Status", 125), ("detail", "Details", 180),
+            ("request", "Anforderung", 100), ("boot", "Boot / SSH", 95),
+            ("services", "Dienste", 100), ("wildfly", "WildFly", 100),
+        )
+        self._tree["columns"] = tuple(column for column, _, _ in columns)
+        heading_font = font.Font(root=self, font=ttk.Style(self).lookup("Treeview.Heading", "font") or "TkHeadingFont")
+        for column, title, width in columns:
+            minimum = max(width - 20, heading_font.measure(title) + 18)
+            self._tree.heading(column, text=title, anchor="w")
+            self._tree.column(column, width=max(width, minimum), minwidth=minimum)
+        self._tree["displaycolumns"] = ("host", "user", "status", "request", "boot", "services", "wildfly", "detail")
+        for session, _, checks in targets:
+            row = self._rows[session.key]
+            values = (*self._full_rows[row], "Wartet", "Offen", "Offen" if checks else "Keine Prüfung",
+                      "Offen" if any("wildfly" in check for check in checks) else "Keine Prüfung")
+            self._full_rows[row] = values
+            self._tree.item(row, values=values)
+        footer = self._stop_button.master
+        self._copy_button = ttk.Button(footer, text="Zusammenfassung kopieren", command=self.copy_summary)
+        self._copy_button.pack(side="left")
+        self._copy_button.configure(state="disabled")
+        self._recheck_button = ttk.Button(footer, text="Offenen Status erneut prüfen", state="disabled")
+
+    def set_phase(self, phase):
+        if phase != "restart":
+            self._summary_var.set("Start wird erneut geprüft · 0 Neustarts ausgelöst")
+
+    def record_result(self, index, result):
+        self._results[index] = result
+        self._update_evidence(index)
+
+    def show_live_evidence(self, index, request, boot):
+        session, _, checks = self._targets[index]
+        row = self._rows[session.key]
+        values = list(self._full_rows[row])
+        values[4:6] = ("Bestätigt" if request == "confirmed" else "Unklar", "Bestätigt" if boot else "Offen")
+        if boot and checks:
+            values[6] = "Prüft …"
+            if any("wildfly" in check for check in checks):
+                values[7] = "Prüft …"
+        self._full_rows[row] = tuple(values)
+        values[3] = " · ".join(values[3].splitlines())
+        self._tree.item(row, values=values)
+        if row in self._tree.selection():
+            self._table_tools.show_selection()
+
+    def show_paused_failures(self, failures):
+        rows = [self._rows[self._targets[index][0].key] for index, _ in failures]
+        if rows:
+            self._tree.selection_set(rows)
+            self._tree.see(rows[0])
+            self._table_tools.open_details()
+
+    def enable_recheck(self, command):
+        self._recheck_button.configure(state="normal", command=command)
+        if not self._recheck_button.winfo_manager():
+            self._recheck_button.pack(side="left", padx=8)
+
+    def disable_recheck(self):
+        self._recheck_button.configure(state="disabled")
+
+    def offer_plan_recheck(self, reopen):
+        def open_plan():
+            if not reopen():
+                self.recheck_status("Die ursprüngliche Vorlage ist geschlossen. Bitte im Vorlageneditor erneut öffnen.")
+        ttk.Button(self._stop_button.master, text="Plan erneut prüfen…", command=open_plan).pack(side="left", padx=8)
+
+    def show_rechecks(self, results):
+        self._rechecks.update(results)
+        for index in results:
+            self._update_evidence(index)
+        self._summary_var.set(self._summary())
+
+    def recheck_status(self, text):
+        self._table_tools.status.set(text)
+
+    def _update_evidence(self, index):
+        session, _, checks = self._targets[index]
+        result = self._results[index]
+        latest = self._rechecks.get(index)
+        live_evidence = latest if latest and latest.boot_confirmed else result
+        row = self._rows[session.key]
+        values = list(self._full_rows[row])
+        request = {"not_started": "Nicht ausgelöst", "confirmed": "Bestätigt", "unknown": "Unklar"}[result.request_state]
+        boot = "Bestätigt" if live_evidence.boot_confirmed else "Offen" if result.request_state != "not_started" else "—"
+        outcomes = {"ok": "Soll erfüllt", "mismatch": "Abweichung", "open": "Offen", "": "Offen"}
+        services = outcomes[live_evidence.services] if checks else "Keine Prüfung"
+        wildfly = outcomes[live_evidence.deployments] if any("wildfly" in check for check in checks) else "Keine Prüfung"
+        values[2] = self.STATUS_LABELS.get(result.status, result.status)
+        values[3] = result.detail
+        if latest:
+            values[3] += "\n\nLesende Nachprüfung\n" + latest.detail
+            values[2] = "✓ Nachprüfung OK" if latest.status == "online" else "Nachprüfung offen"
+        values[4:] = request, boot, services, wildfly
+        self._full_rows[row] = tuple(values)
+        values[3] = " · ".join(values[3].splitlines())
+        self._tree.item(row, values=values)
+        if row in self._tree.selection():
+            self._table_tools.show_selection()
+
+    def _summary(self):
+        evidence = [self._full_rows[self._rows[session.key]][4:] for session, _, _ in self._targets]
+        boots = sum(boot == "Bestätigt" for _, boot, _, _ in evidence)
+        services_ok = sum(services == "Soll erfüllt" for _, _, services, _ in evidence)
+        deployments_ok = sum(wildfly == "Soll erfüllt" for _, _, _, wildfly in evidence)
+        skipped = sum(request == "Nicht ausgelöst" for request, _, _, _ in evidence)
+        open_count = sum(self._needs_clarification(index) for index in range(len(self._targets)))
+        return (f"{boots} Boot bestätigt · {services_ok} Dienste erfüllt · {deployments_ok} WildFly erfüllt · "
+                f"{skipped} nicht ausgelöst · {open_count} Klärung nötig")
+
+    def finish(self):
+        super().finish()
+        self._progress.grid_remove()
+        self._summary_var.set(self._summary())
+        self._copy_button.configure(state="normal")
+
+    def _needs_clarification(self, index):
+        row = self._rows[self._targets[index][0].key]
+        request, boot, services, wildfly = self._full_rows[row][4:]
+        if request == "Nicht ausgelöst":
+            return self._results[index].status == "error"
+        latest = self._rechecks.get(index, self._results[index])
+        return (request == "Unklar" or boot == "Offen" or
+                any(value in ("Offen", "Abweichung") for value in (services, wildfly)) or
+                latest.status != "online")
+
+    def copy_summary(self):
+        lines = [f"Massen-Neustart · {self._name} · {self._started_at:%d.%m.%Y %H:%M %Z}",
+                 f"{len(self._targets)} Server · {self._summary()}"]
+        for index, (session, user, _) in enumerate(self._targets):
+            _, _, status, detail, request, boot, services, wildfly = self._full_rows[self._rows[session.key]]
+            if request == "Nicht ausgelöst" or self._needs_clarification(index):
+                lines.append(f"{session.display_name} ({user}) · {status} · Anforderung {request} · Boot {boot}\n{detail}")
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(lines))
+        self._table_tools.status.set("Zusammenfassung kopiert.")

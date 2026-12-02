@@ -229,6 +229,117 @@ def test_local_duplicate_is_rejected_regardless_of_username():
         mass.duplicate_restart_targets(goals)
 
 
+@pytest.mark.parametrize("changed", ["machine_id", "boot_id", "endpoint"])
+def test_confirmed_plan_blocks_every_reboot_on_identity_change(monkeypatch, tmp_path, changed):
+    from dataclasses import replace
+
+    targets = [(session("one"), "ops", []), (session("two", "two.example.invalid"), "ops", [])]
+    identities = {
+        "one": mass.RestartIdentity("a", "boot-one", "192.0.2.1 22"),
+        "two": mass.RestartIdentity("b", "boot-two", "192.0.2.2 22"),
+    }
+    monkeypatch.setattr(mass, "read_restart_identity", lambda target, *_: ("identity", identities[target.key]))
+    monkeypatch.setattr(mass, "restart_lock_directory", lambda: tmp_path)
+    sudo_calls = []
+
+    def sudo(target, *_args, permission_check, **_kwargs):
+        assert permission_check
+        sudo_calls.append(target.key)
+        return subprocess.CompletedProcess([], 0, "", ""), True
+
+    monkeypatch.setattr(mass, "_call_restart_sudo", sudo)
+    monkeypatch.setattr(mass, "run_prepared_restart", lambda *_args, **_kwargs: pytest.fail("Confirmed target changed"))
+    plan = {"mode": "all_parallel"}
+    preview = mass.MassRestartRun(plan, targets, ["", ""], Event(), check_only=True)
+    outcomes = drive(preview)
+    assert all(result.status == "online" for result in outcomes.values())
+    assert sorted(sudo_calls) == ["one", "two"]
+    approval = tuple(outcomes[index] for index in range(len(targets)))
+    identities["two"] = replace(identities["two"], **{
+        changed: {"machine_id": "c", "boot_id": "boot-new", "endpoint": "192.0.2.3 22"}[changed]
+    })
+    sudo_calls.clear()
+    run = mass.MassRestartRun(plan, targets, ["", ""], Event(), approved=approval)
+    results = drive(run)
+    assert results[0].status == "not_started"
+    assert "seit der Freigabe geändert" in results[1].detail
+    assert sudo_calls == ["one"]
+
+
+@pytest.mark.parametrize(("probe", "evidence"), [
+    (("state", "inactive"), "mismatch"),
+    (("connection", "Zeitüberschreitung der SSH-Abfrage"), "open"),
+])
+def test_recheck_reads_boot_and_services_without_sudo(monkeypatch, probe, evidence):
+    from ssh_manager_app.restart_runtime import service_check
+
+    original = mass.RestartIdentity("host", "old", "192.0.2.1 22")
+    current = mass.RestartIdentity("host", "new", original.endpoint)
+    checked = []
+    monkeypatch.setattr(mass, "read_restart_identity", lambda *_: ("identity", current))
+    monkeypatch.setattr(mass, "_call_restart_sudo", lambda *_args, **_kwargs: pytest.fail("Read-only recheck used sudo"))
+
+    def probe_unit(_session, _user, unit, identity, *_args, **_kwargs):
+        checked.append((unit, identity))
+        return probe
+
+    monkeypatch.setattr(mass, "_probe_restart_unit", probe_unit)
+    preview = mass.RestartPreflight("online", "", identity=original)
+    result = mass.recheck_restart_status(session(), "ops", [service_check("app")], preview, {"old"}, Event())
+    assert result.boot_confirmed and result.services == evidence and result.status == "error"
+    assert checked == [("app.service", current)]
+    checked.clear()
+    blocked = mass.recheck_restart_status(session(), "ops", [service_check("app")], preview, {"old", "new"}, Event())
+    assert not blocked.boot_confirmed and not checked
+
+
+def test_new_service_error_invalidates_previous_wildfly_success(monkeypatch):
+    states = iter([("state", "active"), ("state", "inactive"), ("error", "SSH-Fehler")])
+    monkeypatch.setattr(mass, "_probe_restart_unit", lambda *_args, **_kwargs: next(states))
+    monkeypatch.setattr(mass, "probe_wildfly_deployments", lambda *_args, **_kwargs: ("snapshot", object()))
+    monkeypatch.setattr(mass, "wildfly_deployment_result", lambda *_: (True, False, "1 von 1 OK"))
+    checks = [
+        {"unit": "wildfly.service", "expected": "active", "wildfly": {}},
+        {"unit": "app.service", "expected": "active"},
+    ]
+    result = mass.wait_for_restart_services(session(), "ops", checks, None, 5, Event(), lambda *_: None,
+                                            time.monotonic, 0, {"wildfly.service": {"app.war"}})
+    assert result.boot_confirmed and result.status == "error"
+    assert result.deployments == "open" and "Dienstabfrage fehlgeschlagen" in result.detail
+
+
+def test_unexpected_postboot_error_preserves_confirmed_evidence(monkeypatch):
+    def fail_after_boot(_session, _user, _checks, _password, _identity, _reboot_timeout, _service_timeout,
+                        _cancel, report, _known_boot_ids):
+        report("request_confirmed", "sent")
+        report("boot_confirmed", "new boot")
+        raise ValueError("synthetic unexpected service error")
+
+    monkeypatch.setattr(mass, "run_prepared_restart", fail_after_boot)
+    plan = {"mode": "all_parallel", "reboot_timeout": 10, "service_timeout": 10}
+    run = mass.MassRestartRun(plan, [(session(), "ops", [])], [""], Event())
+    run.preflights[0] = mass.RestartPreflight("online", "", identity=mass.RestartIdentity("host", "old"))
+    result = run._restart(0)
+    assert result.status == "error" and result.request_state == "confirmed" and result.boot_confirmed
+
+
+def test_continue_only_acknowledges_visible_failures():
+    from ssh_manager_app.restart_runtime import RestartScheduler
+
+    run = mass.MassRestartRun({"mode": "serial", "on_error": "pause"},
+                              [(session(), "ops", [])], [""], Event())
+    run.phase = "restart"
+    run.scheduler = RestartScheduler([2], 2, "pause", lambda _: None)
+    run.scheduler.active = 2
+    run.scheduler._complete(0, RestartResult("error", "first"))
+    first, active, pending = run.pause_snapshot()
+    assert (len(first), active, pending) == (1, 1, 1)
+    run.scheduler._complete(1, RestartResult("error", "second"))
+    assert not run.continue_after_failures(first)
+    assert len(run.pause_failures()) == 2
+    assert run.continue_after_failures(run.pause_failures())
+
+
 def test_target_lock_blocks_a_second_process_and_releases_after_close(tmp_path):
     code = """from contextlib import ExitStack
 from pathlib import Path

@@ -408,10 +408,10 @@ def test_editor_exports_exact_preview_from_unsaved_fields_without_password_paylo
         save_button.invoke()
 
     monkeypatch.setattr(editor, "wait_window", inspect_preview)
-    for label in ("Dienststatus prüfen", "Speichern…", "Vorschau und starten…", "Als Skript exportieren…"):
+    for label in ("Dienststatus prüfen", "Speichern…", "Plan prüfen…", "Neustartskript exportieren (Python)…"):
         action = button(editor.editor, label)
         assert action.winfo_ismapped() and action.winfo_width() >= action.winfo_reqwidth()
-    button(editor.editor, "Als Skript exportieren…").invoke()
+    button(editor.editor, "Neustartskript exportieren (Python)…").invoke()
     assert output.read_text(encoding="utf-8") == observed[0]
     assert app._initial_toolbar_search_texts == {}
     assert field._sealed == "dpapi-SYNTHETISCH"

@@ -6,19 +6,22 @@ from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from queue import Empty
+from threading import Event
 import tkinter as tk
 from .window_policy import AppWindow, owner_alive, single_pending, wait_for_window
 from tkinter import ttk
 from .window_policy import messagebox
 import uuid
 
-from .restart_templates import (all_connections, folder_paths, new_template, resolve_targets, service_check,
+from .restart_templates import (ENVIRONMENT_LABELS, all_connections, folder_paths, new_template, resolve_targets, service_check,
                                 target_fingerprint, validate_library, validate_template)
 from .restart_runtime import MODE_LABELS
 from .ui_components import fit_window_to_parent, install_context_help
 from .workers import run_worker
 from .restart_passwords import seal, unseal, passwords_for_run
 from .restart_template_library_ui import TemplateLibraryTree, TemplateOrganizationDialog
+from .dialogs_restart_access import RestartAccessTable, deploy_restart_keys
 from .session_catalog import sort_connections
 from .tree import SessionTree
 from .wildfly_deployments import wildfly_plan_text
@@ -180,6 +183,8 @@ class ServiceChecks(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.addrow = ttk.Button(self, text="Dienste auswählen…", command=on_browse)
         self.addrow.grid(row=0, column=0, sticky="ew", pady=3)
+        self.empty_hint = ttk.Label(self, text="Keine Dienstprüfung konfiguriert", style="Muted.TLabel")
+        self.empty_hint.grid(row=1, column=0, sticky="w")
         for check in checks:
             self.add(check["unit"], check["expected"], check.get("wildfly"))
 
@@ -201,6 +206,7 @@ class ServiceChecks(ttk.Frame):
         self.fields.append(field)
         self.set_wildfly(field, wildfly)
         self.addrow.grid_configure(row=len(self.fields))
+        self.empty_hint.grid_remove()
         if self.on_resize:
             self.on_resize()
 
@@ -211,6 +217,8 @@ class ServiceChecks(ttk.Frame):
         for i, (row, _, _) in enumerate(self.fields):
             row.grid_configure(row=i)
         self.addrow.grid_configure(row=len(self.fields))
+        if not self.fields:
+            self.empty_hint.grid()
         if self.on_resize:
             self.on_resize()
 
@@ -358,67 +366,255 @@ class RestartTargetTable:
             self.scroll_top = None
 
 
-class RestartPreview(AppWindow):
-    def __init__(self, parent, template, targets):
-        super().__init__(parent)
+class RestartPreview(RestartAccessTable):
+    def __init__(self, parent, template, targets, *, verify_current=lambda: None):
         self.result = None
+        self.approved = None
+        self.running = False
+        self.revision = 0
+        self.cancel = Event()
+        self.verify_current = verify_current
+        self.template, self.targets = template, targets
+        self.per_connection = template.get("password_per_connection", False)
         self.confirm_all_count = len(targets) if template["mode"] == "all_parallel" else 0
-        per_connection = template.get("password_per_connection", False)
-        self.password = tk.StringVar(value="" if per_connection else unseal(template.get("password_protected", "")))
-        self._password_var = self.password
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=template["name"], style="DialogTitle.TLabel").pack(anchor="w")
-        mode = (MODE_LABELS[template["mode"]] if template["mode"] != "parallel"
-                else f"maximal {template['max_parallel']} gleichzeitig")
-        policy = {"pause": "pausieren und nachfragen", "stop": "weitere Neustarts stoppen", "continue": "weiterlaufen"}[template["on_error"]]
-        admission = f"{len(targets)} Server · {mode}" + (" · ohne Fehlerpause" if template["mode"] == "all_parallel" else f" · Bei Fehlern: {policy}")
-        ttk.Label(frame, text=admission + "\n"
-                  f"Neustart/SSH: {template['reboot_timeout']} s · danach Services: {template['service_timeout']} s", wraplength=780).pack(anchor="w", pady=8)
-        from tkinter.scrolledtext import ScrolledText
-        text = ScrolledText(frame, wrap="word", height=15)
-        text.pack(fill="both", expand=True)
-        for i, (session, user, checks) in enumerate(targets, 1):
-            text.insert("end", f"{i}. {session.display_name} · {session.hostname}:{session.port} · Benutzer: {user}\n")
-            if per_connection:
-                stored = next(t for t in template["targets"] if t["key"] == session.key)
-                text.insert("end", "    sudo-Passwort: " + ("hinterlegt" if stored.get("password_protected") else "leer (ohne Passwort)") + "\n")
+        self.findings = {}
+        self.plans = {}
+        self.routes = {}
+        rows = []
+        environments = Counter()
+        for index, ((session, user, checks), stored) in enumerate(zip(targets, template["targets"], strict=True)):
+            environment = ENVIRONMENT_LABELS[stored.get("environment", "")]
+            environments[environment] += 1
+            route = session.display_name if session.is_ssh_config_session else self.endpoint_text(session.hostname, session.port)
+            self.routes[str(index)] = route
+            folder = " / ".join(session.folder_path) or "Oberste Ebene"
+            prefix = environment if stored.get("environment") else "Unbekannt"
+            rows.append((f"{prefix} · {session.display_name}", route, user, "Noch nicht geprüft", folder))
+            plan = ["Ordner: " + folder, f"{'SSH-Alias' if session.is_ssh_config_session else 'Verbindung'}: {route}"]
+            if self.per_connection:
+                plan.append("sudo: " + ("Passwort hinterlegt" if stored.get("password_protected") else "ohne Passwort"))
             if not checks:
-                text.insert("end", "    Nur Neustartbestätigung und SSH")
+                plan.append("Keine Dienstprüfung konfiguriert")
             for check in checks:
-                text.insert("end", f"    {check['unit']} → {'aktiv' if check['expected'] == 'active' else 'inaktiv'}\n")
+                plan.append(f"{check['unit']} → {'aktiv' if check['expected'] == 'active' else 'inaktiv'}")
                 if "wildfly" in check:
-                    for line in wildfly_plan_text(check["wildfly"]).splitlines():
-                        text.insert("end", f"      {line}\n")
-            text.insert("end", "\n\n")
-        text.configure(state="disabled")
-        if per_connection:
-            ttk.Label(frame, text="sudo-Passwörter je Verbindung aus der Vorlage · Leere Felder: ohne Passwort",
-                      wraplength=780).pack(anchor="w", pady=(12, 4))
+                    plan.append(wildfly_plan_text(check["wildfly"]))
+            self.plans[str(index)] = "\n".join(plan)
+        mode = template["mode"]
+        parallel = {"serial": "Einzeln", "parallel": f"Bis zu {template['max_parallel']} gleichzeitig",
+                    "all_parallel": "Alle gleichzeitig"}[mode]
+        behavior = {"pause": "Wartende Starts pausieren bei Fehlern",
+                    "stop": "Wartende Starts entfallen bei Fehlern",
+                    "continue": "Wartende Starts laufen bei Fehlern weiter"}[template["on_error"]]
+        if self.confirm_all_count:
+            behavior = "Ohne Fehlerpause"
+        groups = " / ".join(f"{count}× {label}" for label, count in environments.items())
+        super().__init__(parent, f"Massen-Neustart · {template['name']}",
+                         f"{len(targets)} Server ({groups}) · {parallel} · {behavior}\n"
+                         f"Fristen je Server: SSH-Rückkehr {template['reboot_timeout']} s · "
+                         f"Dienste danach {template['service_timeout']} s",
+                         rows, "Vorprüfung", show_folders=True)
+        self.bind("<Destroy>", lambda event: self.cancel.set() if event.widget is self else None, add="+")
+        self.details.configure(height=6)
+        self.status = tk.StringVar(self)
+        self.state_label = ttk.Label(self.footer, textvariable=self.status, wraplength=800, justify="left")
+        self.state_label.pack(fill="x", pady=(0, 7))
+        self.state_label.bind("<Configure>", lambda event: self.state_label.configure(wraplength=event.width), add="+")
+        self.password = tk.StringVar(self, value="" if self.per_connection else unseal(template.get("password_protected", "")))
+        self._password_var = self.password
+        self.password_entry = None
+        if not self.per_connection:
+            field = ttk.Frame(self.footer)
+            field.pack(fill="x", pady=(0, 8))
+            ttk.Label(field, text="Gemeinsames sudo-Passwort für diesen Lauf").pack(side="left")
+            self.password_entry = ttk.Entry(field, textvariable=self.password, show="•", width=22)
+            self.password_entry.pack(side="left", padx=8)
+        if self.confirm_all_count:
+            warning = f"Bis zu {len(targets)} Server können gleichzeitig ausfallen."
+        elif environments["Live"] and environments["Test"]:
+            warning = "Dieser Lauf enthält Live- und Testsysteme."
         else:
-            ttk.Label(frame, text="Gemeinsames sudo-Passwort (Änderung hier nur für diesen Lauf):").pack(anchor="w", pady=(12, 4))
-            ttk.Entry(frame, textvariable=self.password, show="•").pack(fill="x")
-        ttk.Label(frame, text="Bereits ausgelöste Neustarts lassen sich nicht zurücknehmen. Dienste werden nur geprüft, nicht verändert.",
-                  style="Warning.TLabel", wraplength=780).pack(anchor="w", pady=10)
-        buttons = ttk.Frame(frame)
+            warning = ""
+        if self.confirm_all_count and environments["Live"] and environments["Test"]:
+            warning += " Dieser Lauf enthält Live- und Testsysteme."
+        if warning:
+            warning_label = ttk.Label(self.footer, text=warning, style="Warning.TLabel", justify="left")
+            warning_label.pack(fill="x", pady=(0, 6))
+            warning_label.bind("<Configure>", lambda event: warning_label.configure(wraplength=event.width), add="+")
+        buttons = ttk.Frame(self.footer)
         buttons.pack(fill="x")
-        ttk.Button(buttons, text=f"{len(targets)} Server jetzt neu starten", style="Danger.TButton", command=self.accept).pack(side="right")
-        ttk.Button(buttons, text="Abbrechen", command=self.destroy).pack(side="right", padx=8)
-        modal(self, parent, "Massen-Neustart – Startvorschau", 880, 650)
+        ttk.Button(buttons, text="Schließen", command=self.destroy).pack(side="left")
+        ttk.Button(buttons, text="Plan kopieren", command=self.copy_plan).pack(side="left", padx=8)
+        self.key_button = ttk.Button(self.footer, text="SSH-Key für abgelehnte Ziele…", command=self.install_keys)
+        self.buttons = buttons
+        self.check_button = ttk.Button(buttons, text="Plan prüfen", command=self.start_check, style="Accent.TButton")
+        self.start_button = ttk.Button(buttons, text=f"{len(targets)} Server neu starten", command=self.accept,
+                                       style="Danger.TButton", state="disabled")
+        self.start_button.pack(side="right")
+        self.check_button.pack(side="right", padx=8)
+        self.password.trace_add("write", self.invalidate)
+        self.invalidate()
+        fit_window_to_parent(self, parent, 1020, min(740, 520 + 24 * len(targets)), min_width=600, min_height=450)
+
+    def row_detail(self, row):
+        finding = self.findings.get(row, "")
+        return "\n\n".join(part for part in (finding, self.plans[row]) if part)
+
+    @staticmethod
+    def endpoint_text(host, port):
+        return f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
+
+    def invalidate(self, *_):
+        self.revision += 1
+        self.approved = None
+        self.failed_authentication = []
+        self.key_button.pack_forget()
+        self.start_button.configure(state="disabled")
+        self.check_button.configure(style="Accent.TButton")
+        self.status.set("Plan prüfen verbindet sich per SSH und löst keinen Neustart aus.")
+        self.findings.clear()
+        for row in self.tree.get_children():
+            self.tree.set(row, "Vorprüfung", "Noch nicht geprüft")
+            self.tree.set(row, "Ziel", self.routes[row])
+        self.show_selection()
+
+    @single_pending
+    def install_keys(self):
+        try:
+            self.verify_current()
+        except ValueError as error:
+            self.invalidate()
+            self.status.set(str(error))
+            return
+        if self.failed_authentication:
+            deploy_restart_keys(self.master.app, self, self.failed_authentication)
+
+    def copy_plan(self):
+        lines = [self.title()]
+        for row in self.tree.get_children():
+            server, endpoint, user, status, _ = self.tree.item(row, "values")
+            lines.append(f"{server} · {endpoint} · {user} · {status}\n{self.row_detail(row)}")
+        self.clipboard_clear()
+        self.clipboard_append("\n\n".join(lines))
+
+    def start_check(self):
+        from .errors import record_failure
+        from .mass_restart import MassRestartRun
+        if self.running:
+            return
+        self.invalidate()
+        try:
+            self.verify_current()
+            secrets = passwords_for_run(self.template, self.targets, self.password.get())
+            passwords = [secrets[s.key] for s, _, _ in self.targets]
+            secrets.clear()
+            run = MassRestartRun(self.template, self.targets, passwords, self.cancel,
+                                 record_error=record_failure, check_only=True)
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        self.running = True
+        revision = self.revision
+        self.check_button.configure(state="disabled", text="Prüfung läuft …")
+        if self.password_entry:
+            self.password_entry.configure(state="disabled")
+        self.status.set("Vorprüfung läuft · 0 Neustarts ausgelöst")
+
+        def pump():
+            run.tick()
+            visible = owner_alive(self)
+            changed = set()
+            while True:
+                try:
+                    _, index, state, detail = run.events.get_nowait()
+                except Empty:
+                    break
+                if visible:
+                    row = str(index)
+                    self.findings[row] = detail
+                    if state == "preflight":
+                        self.tree.set(row, "Vorprüfung", "Prüft …")
+                    else:
+                        self.tree.set(row, "Vorprüfung", "Bereit" if state == "online" else "Blockiert")
+                    changed.add(row)
+            if visible and changed.intersection(self.tree.selection()):
+                self.show_selection()
+            if run.done:
+                if visible:
+                    self.show_check_results(run, revision)
+            elif owner_alive(self._root()):
+                self._root().after(70, pump)
+
+        pump()
+
+    def show_check_results(self, run, revision):
+        from .mass_restart import RestartPreflight
+        from .ssh_failures import SSH_AUTHENTICATION_HELP
+
+        self.running = False
+        self.check_button.configure(state="normal", text="Erneut prüfen")
+        if self.password_entry:
+            self.password_entry.configure(state="normal")
+        if self.revision != revision:
+            self.invalidate()
+            return
+        approved = tuple(run.results[i] for i in range(len(self.targets)))
+        for index, result in enumerate(approved):
+            identity = getattr(result, "identity", None)
+            if identity and identity.endpoint:
+                address, port = identity.endpoint.rsplit(" ", 1)
+                row = str(index)
+                self.tree.set(row, "Ziel", self.endpoint_text(address, port))
+        self.show_selection()
+        ready = sum(isinstance(result, RestartPreflight) and result.status == "online" and result.identity is not None
+                    for result in approved)
+        findings = sum(bool(getattr(result, "wildfly_before", ())) for result in approved)
+        summary = f"{ready} von {len(approved)} Servern bereit · 0 Neustarts ausgelöst"
+        if findings:
+            summary += f" · {findings} mit WildFly-Vorbefund"
+        if ready == len(approved):
+            try:
+                self.verify_current()
+            except ValueError as error:
+                self.status.set(str(error))
+                return
+            self.approved = approved
+            self.status.set(summary + " · Start kann bestätigt werden")
+            self.start_button.configure(state="normal")
+            self.check_button.configure(style="TButton")
+        else:
+            self.status.set("Start gesperrt · " + summary)
+            self.failed_authentication = [target for target, result in zip(self.targets, approved, strict=True)
+                                          if result.status == "error" and SSH_AUTHENTICATION_HELP in result.detail]
+            if self.failed_authentication:
+                self.key_button.pack(anchor="w", before=self.buttons, pady=(0, 6))
 
     @single_pending
     def accept(self):
+        approved = self.approved
+        if approved is None:
+            return
         if self.confirm_all_count and not messagebox.askyesno(
             "Alle parallelen Neustarts bestätigen",
-            f"Alle {self.confirm_all_count} Server parallel neu starten? Vor dem ersten Neustart wird der gesamte Plan geprüft.",
+            f"Alle {self.confirm_all_count} Server parallel neu starten? Sie können gleichzeitig ausfallen.",
             parent=self,
         ):
             return
-        self.result = self.password.get()
+        if not owner_alive(self) or self.approved is not approved:
+            return
+        try:
+            self.verify_current()
+        except ValueError as error:
+            self.invalidate()
+            self.status.set(str(error))
+            return
+        self.result = self.password.get(), approved
         self.destroy()
 
     def destroy(self):
-        self.password.set("")
+        self.cancel.set()
+        if hasattr(self, "password"):
+            self.password.set("")
         super().destroy()
 
 
@@ -545,7 +741,7 @@ class RestartTemplatesDialog(AppWindow):
         transfer = ttk.Frame(self.library_frame)
         transfer.pack(fill="x", pady=(0, 6))
         ttk.Button(transfer, text="Vorlage importieren…", command=self.import_transfer).pack(side="left", padx=(0, 8))
-        self.export_transfer_button = ttk.Button(transfer, text="Vorlage exportieren…", command=self.export_transfer)
+        self.export_transfer_button = ttk.Button(transfer, text="Vorlage übertragen (JSON)…", command=self.export_transfer)
         self.export_transfer_button.pack(side="left")
         organization = ttk.Frame(self.library_frame)
         organization.pack(fill="x")
@@ -914,8 +1110,8 @@ class RestartTemplatesDialog(AppWindow):
                    style="Accent.TButton" if self.status_only else "TButton").pack(side="left")
         ttk.Button(right, text="Speichern…", command=self.save).pack(side="right", padx=(6, 0))
         if not self.status_only:
-            ttk.Button(left, text="Als Skript exportieren…", command=self.export_script).pack(side="left", padx=6)
-            ttk.Button(right, text="Vorschau und starten…", command=self.preview, style="Accent.TButton").pack(side="right")
+            ttk.Button(left, text="Neustartskript exportieren (Python)…", command=self.export_script).pack(side="left", padx=6)
+            ttk.Button(right, text="Plan prüfen…", command=self.preview, style="Accent.TButton").pack(side="right")
 
         access = ttk.Frame(self.editor)
         access.pack(side="bottom", fill="x", pady=(6, 0), before=scroll)
@@ -948,6 +1144,10 @@ class RestartTemplatesDialog(AppWindow):
             row.server_name.pack(anchor="w")
             row.server_label = label
             ttk.Label(server, text=details, wraplength=220, style="Muted.TLabel" if session else "Error.TLabel").pack(anchor="w")
+            row.environment = tk.StringVar(server, value=ENVIRONMENT_LABELS[target.get("environment", "")])
+            if not self.status_only:
+                ttk.Combobox(server, textvariable=row.environment, values=tuple(ENVIRONMENT_LABELS.values()),
+                             width=20, state="readonly").pack(anchor="w", pady=(5, 0))
             user = tk.StringVar(value=target["user"])
             credentials = ttk.Frame(row)
             credentials.grid(row=0, column=1, sticky="new", padx=6, pady=8)
@@ -1090,11 +1290,14 @@ class RestartTemplatesDialog(AppWindow):
         item = {"id": self.template["id"], "name": self.name.get().strip(),
                 "max_parallel": self.template["max_parallel"], "password_per_connection": self.password_per_connection.get()}
         item.update({field: self.template[field] for field in ("folder", "color") if field in self.template})
-        item["targets"] = [
-            {**{field: target[field] for field in ("key", "label", "endpoint") if field in target},
-             "user": user.get().strip(), "checks": checks.values()}
-            for target, (user, checks) in zip(self.template["targets"], self.rows)
-        ]
+        item["targets"] = []
+        for target, (user, checks), row in zip(self.template["targets"], self.rows, self.target_table.rows, strict=True):
+            entry = {field: target[field] for field in ("key", "label", "endpoint") if field in target}
+            entry.update(user=user.get().strip(), checks=checks.values())
+            environment = next(key for key, label in ENVIRONMENT_LABELS.items() if label == row.environment.get())
+            if environment:
+                entry["environment"] = environment
+            item["targets"].append(entry)
         item["mode"] = next(key for key, label in MODE_LABELS.items() if label == self.options["mode"].get())
         item["on_error"] = {"pausieren und nachfragen": "pause", "weitere stoppen": "stop", "weiterlaufen": "continue"}[self.options["on_error"].get()]
         for key in ("max_parallel", "reboot_timeout", "service_timeout"):
@@ -1355,30 +1558,50 @@ class RestartTemplatesDialog(AppWindow):
 
     @single_pending
     def preview(self):
-        if not self.save():
-            return
         try:
-            template = validate_template(self.template, runnable=True)
+            template = validate_template(self.collect(), runnable=True)
             targets = resolve_targets(template, all_connections(self.app))
             from .mass_restart import duplicate_restart_targets
             duplicate_restart_targets(targets)
-            passwords_for_run(template, targets, unseal(template.get("password_protected", ""))
-                              if not template.get("password_per_connection", False) else "")
+            if not template.get("password_per_connection", False):
+                unseal(template.get("password_protected", ""))
             fingerprint = target_fingerprint(targets)
         except ValueError as error:
             messagebox.showwarning("Vorlage prüfen", str(error), parent=self)
             return
-        preview = RestartPreview(self, template, targets)
-        self.wait_window(preview)
-        if preview.result is None:
+        original = deepcopy(self.original)
+        table = self.target_table
+
+        def verify_current():
+            if not owner_alive(self) or self.target_table is not table:
+                raise ValueError("Vorlage gewechselt. Bitte Plan erneut öffnen.")
+            if original is not None:
+                current = next((item for item in self.current_library()["items"] if item["id"] == original["id"]), None)
+                if current != self.original:
+                    raise ValueError("Gespeicherte Vorlage wurde extern geändert. Bitte erneut öffnen und prüfen.")
+            if validate_template(self.collect(), runnable=True) != template:
+                raise ValueError("Plan wurde geändert. Bitte erneut öffnen und prüfen.")
+            resolved = resolve_targets(template, all_connections(self.app))
+            if target_fingerprint(resolved) != fingerprint:
+                raise ValueError("Verbindungsdaten haben sich geändert. Bitte Plan erneut öffnen und prüfen.")
+            return resolved
+
+        preview = RestartPreview(self, template, targets, verify_current=verify_current)
+        if not wait_for_window(self, preview) or preview.result is None:
             return
-        password, preview.result = preview.result, None
+        (password, approved), preview.result = preview.result, None
+
+        def reopen_plan():
+            if (not owner_alive(self) or self.target_table is not table
+                    or not self.template or self.template["id"] != template["id"]):
+                return False
+            self.preview()
+            return True
+
         try:
-            current = resolve_targets(template, all_connections(self.app))
-            if target_fingerprint(current) != fingerprint:
-                raise ValueError("Verbindungsdaten haben sich geändert. Bitte Vorschau erneut öffnen und prüfen.")
+            current = verify_current()
             from .actions_restart_templates import run_template
-            run_template(self.app, template, current, password)
+            run_template(self.app, template, current, password, approved=approved, reopen_plan=reopen_plan)
         except ValueError as error:
             messagebox.showwarning("Neustart nicht gestartet", str(error), parent=self)
         finally:

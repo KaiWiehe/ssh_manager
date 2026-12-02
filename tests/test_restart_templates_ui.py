@@ -3,6 +3,7 @@ from copy import deepcopy
 import csv
 import io
 import os
+import time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -49,7 +50,7 @@ def successful_preflight(monkeypatch, tmp_path):
     from hashlib import sha256
     from ssh_manager_app.mass_restart import RestartIdentity, RestartPreflight
 
-    def check(session, *args):
+    def check(session, *args, **kwargs):
         fingerprint = sha256(session.key.encode()).hexdigest()
         return RestartPreflight("online", "simulated", identity=RestartIdentity(fingerprint[:32], fingerprint[32:]))
 
@@ -376,7 +377,49 @@ def test_wildfly_settings_editor_test_button_and_template_reopen(app, monkeypatc
     assert reopened.rows[0][1].values()[0]["wildfly"] == settings
 
 
-def test_actual_editor_save_copy_users_service_controls_and_preview(app, monkeypatch):
+def check_restart_preview(app, preview):
+    preview.start_check()
+    deadline = time.monotonic() + 5
+    while preview.running and time.monotonic() < deadline:
+        app.update()
+        time.sleep(.01)
+    assert not preview.running
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_preview_checks_unsaved_draft_without_persisting_and_invalidates_changed_targets(
+        app, monkeypatch, successful_preflight, changed):
+    editor = RestartTemplatesDialog(app, app._app_sessions[:1])
+    editor.name.set("Ungespeicherter Testlauf")
+    editor.target_table.rows[0].environment.set("Test")
+    start = MagicMock()
+    monkeypatch.setattr("ssh_manager_app.actions_restart_templates.run_template", start)
+
+    def view(preview):
+        assert "Test ·" in preview.tree.set("0", "Server")
+        assert not preview.transient() and preview.grab_current() is None
+        check_restart_preview(app, preview)
+        assert preview.approved is not None
+        if changed:
+            app._app_sessions[0].hostname = "changed.example.invalid"
+        preview.accept()
+        if changed:
+            assert preview.result is None
+            assert "Verbindungsdaten haben sich geändert" in preview.status.get()
+            preview.destroy()
+
+    monkeypatch.setattr(editor, "wait_window", view)
+    editor.preview()
+    if changed:
+        start.assert_not_called()
+    else:
+        start.assert_called_once()
+        assert start.call_args.args[1]["name"] == "Ungespeicherter Testlauf"
+        assert start.call_args.kwargs["approved"][0].identity is not None
+    assert app._initial_toolbar_search_texts == {}
+
+
+def test_actual_editor_save_copy_users_service_controls_and_preview(app, monkeypatch, successful_preflight):
     window = RestartTemplatesDialog(app, app._app_sessions)
     app.update()
     assert len(window.rows) == 3
@@ -409,8 +452,61 @@ def test_actual_editor_save_copy_users_service_controls_and_preview(app, monkeyp
     app.update()
     preview.password.set("temporary")
     preview.accept()
-    assert preview.result == "temporary" and not preview.password.get()
+    assert preview.result is None
+    check_restart_preview(app, preview)
+    assert preview.approved is not None
+    screenshot(preview, "restart-plan-checked.png")
+    preview.accept()
+    assert preview.result[0] == "temporary" and not preview.password.get()
     window.destroy()
+
+
+def test_restart_summary_includes_unconfirmed_request_and_confirmed_boot(app):
+    from ssh_manager_app.dialogs_restart import MassRestartProgressDialog
+    from ssh_manager_app.restart_runtime import RestartResult
+
+    session = app._app_sessions[0]
+    dialog = MassRestartProgressDialog(app, "Simulierte Wartung", [(session, "ops", [])])
+    dialog.show_live_evidence(0, "confirmed", True)
+    row = dialog._rows[session.key]
+    assert dialog._tree.set(row, "boot") == "Bestätigt"
+    result = RestartResult("online", "Neuer Boot bestätigt", request_state="unknown", boot_confirmed=True)
+    dialog.update_host(session.key, result.status, result.detail)
+    dialog.record_result(0, result)
+    dialog.finish()
+    dialog.copy_summary()
+    report = app.clipboard_get()
+    assert "1 Klärung nötig" in report and f"{session.display_name} (ops)" in report
+    assert "Anforderung Unklar · Boot Bestätigt" in report
+    screenshot(dialog, "restart-plan-results.png")
+    dialog.destroy()
+
+
+@pytest.mark.parametrize("request_state", ["not_started", "unknown"])
+def test_offers_new_plan_after_blocked_run_only_when_no_request_was_sent(
+        app, monkeypatch, successful_preflight, request_state):
+    from ssh_manager_app.actions_restart_templates import run_template
+    from ssh_manager_app.restart_runtime import RestartResult
+    from ssh_manager_app.restart_templates import new_template
+
+    template = new_template(app._app_sessions[:1])
+    targets = resolve_targets(template, app._app_sessions)
+    monkeypatch.setattr("ssh_manager_app.mass_restart.run_prepared_restart",
+                        lambda *_: RestartResult("error", "synthetic", request_state=request_state))
+    reopen = MagicMock(return_value=True)
+    progress = run_template(app, template, targets, "", reopen_plan=reopen)
+    deadline = time.monotonic() + 5
+    while not progress._finished and time.monotonic() < deadline:
+        app.update()
+        time.sleep(.01)
+    assert progress._finished
+    buttons = [child for child in progress._stop_button.master.winfo_children()
+               if child.winfo_class() == "TButton" and child.cget("text") == "Plan erneut prüfen…"]
+    assert bool(buttons) == (request_state == "not_started")
+    if buttons:
+        buttons[0].invoke()
+        reopen.assert_called_once_with()
+    progress.destroy()
 
 
 def test_actual_results_copy_five_errors_text_selection_and_hover_all_themes(app):
@@ -677,7 +773,7 @@ def test_password_assignment_reaches_each_restart_worker(app, monkeypatch, succe
     assert seen == expected
 
 
-def test_all_parallel_preview_requires_additional_confirmation(app, monkeypatch):
+def test_all_parallel_preview_requires_additional_confirmation(app, monkeypatch, successful_preflight):
     from ssh_manager_app.restart_templates import new_template
 
     template = new_template(app._app_sessions[:1])
@@ -693,10 +789,11 @@ def test_all_parallel_preview_requires_additional_confirmation(app, monkeypatch)
 
     monkeypatch.setattr("ssh_manager_app.dialogs_restart_templates.messagebox.askyesno", confirm)
     preview.password.set("one-time")
+    check_restart_preview(app, preview)
     preview.accept()
     assert preview.winfo_exists() and preview.result is None
     preview.accept()
-    assert preview.result == "one-time" and not preview.winfo_exists()
+    assert preview.result[0] == "one-time" and not preview.winfo_exists()
     assert len(messages) == 2 and "Alle 1 Server" in messages[0]
 
 

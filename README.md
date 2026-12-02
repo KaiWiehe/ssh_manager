@@ -534,7 +534,7 @@ verschiebe sie gemeinsam. Ohne Ordner erscheinen Vorlagen auf der obersten Ebene
 
 **Neustart-Vorlage auf einen anderen Rechner übertragen**
 
-Im Reiter **Vorlagen** eine gespeicherte Vorlage markieren und **Vorlage exportieren…**
+Im Reiter **Vorlagen** eine gespeicherte Vorlage markieren und **Vorlage übertragen (JSON)…**
 wählen. Auf dem zweiten Rechner **Vorlage importieren…** öffnen und die Zielvorschau
 bestätigen. Der Import erstellt eigene App-Verbindungen mit den ursprünglichen Namen
 und Verbindungsordnern. Host, Port, SSH-Benutzer, Reihenfolge, Dienste und Ablauf werden
@@ -546,7 +546,8 @@ Direkt auflösbare SSH-Aliase werden als Host und Port übertragen. Ziele mit `P
 `ProxyCommand` oder einem abweichenden `HostKeyAlias` blockieren den Export mit einem
 Hinweis zum betroffenen Server. Die Datei enthält keine SSH-Schlüssel, Passwörter oder
 lokalen SSH-Einstellungen (z. B. Schlüsselpfade). Falls sudo ein Passwort verlangt,
-das Passwort auf dem zweiten Rechner neu eingeben.
+das Passwort auf dem zweiten Rechner neu eingeben. Die Umgebung je Server im
+importierten Plan auf dem zweiten Rechner neu zuordnen.
 
 Im Editor **SSH-Zugang prüfen…** wählen, um die Anmeldung für jeden Vorlagenbenutzer
 vorab zu testen. Die Prüfung unterscheidet abgelehnte Anmeldung, fehlendes SSH-Vertrauen
@@ -586,13 +587,26 @@ aktuellen Verbindungen; fehlende Verbindungen ersetzen oder entfernen. Vorlagen
 sind lokal im UI-State gespeichert und im App-Backup enthalten. Hinterlegte
 sudo-Passwörter werden in beiden Fällen mit Windows-DPAPI verschlüsselt.
 
-Parallel mit einstellbarer Grenze oder nacheinander in Tabellenreihenfolge starten.
-Bei Fehlern weiterlaufen, weitere Starts stoppen oder pausieren und nachfragen.
-Laufende Neustarts werden während einer Pause weiter überwacht. Vor dem ersten
-Reboot prüft der Massen-Neustart alle Ziele auf SSH-Vertrauen, eine eindeutige
-Maschinenidentität und gültige Boot-ID, Dienst-Prüfbarkeit und die sudo-Regel für
-den konkreten Reboot-Befehl. Bei einem Vorprüfungsfehler startet der gesamte Plan
-keinen Reboot. Eine gleiche Boot-ID blockiert doppelte Ziele auch bei verschiedenen
+**Plan prüfen…** öffnet die vollständige Vorschau aus dem aktuellen Entwurf.
+Änderungen speicherst du bei Bedarf separat. Die Liste zeigt je Ziel Benutzer,
+SSH-Ziel, Ordner, konfigurierte Sollzustände und die im Editor gesetzte Umgebung
+**Live**, **Test** oder **Umgebung unbekannt**. Auch zuvor von der Suche
+verdeckte Häkchen gehen in die bestätigte Liste ein.
+
+Mit **Plan prüfen** per SSH Zielidentität, Boot-ID, konfigurierte Dienste,
+WildFly und die sudo-Berechtigung für den konkreten Reboot-Befehl prüfen.
+Die Aktion löst keinen Neustart aus. Bei einem blockierenden Befund bleibt
+der Start für alle Ziele gesperrt. Die ausgewählte Zeile zeigt die Details
+und nach erfolgreicher Identitätsabfrage auch die bestätigte SSH-Zieladresse,
+soweit der Server sie meldet. Bei abgelehnter Anmeldung kannst du einen
+öffentlichen Schlüssel für die betroffenen Konten übertragen und danach erneut prüfen.
+
+Erst **N Server neu starten** bestätigt den Lauf. Die App prüft den gesamten
+Plan erneut unter lokalen Zielsperren und vergleicht Maschinen-ID, Boot-ID
+und ermittelte Zieladresse mit der freigegebenen Vorprüfung. Ein Wechsel der
+Zielidentität oder der erwarteten WildFly-Deployments blockiert alle Starts.
+**Plan erneut prüfen…** öffnet die Vorschau aus dem Vorlageneditor erneut.
+Eine gleiche Boot-ID blockiert doppelte Ziele auch bei verschiedenen
 Aliasen. Bei gemeinsamer Maschinen-ID prüft die App nochmals die getrennten
 SSH-Zieladressen und Boot-IDs, bevor ein Reboot startet. Die bestätigte SSH-Adresse
 bleibt für diese Ziele bis zum Abschluss Teil der Prüfung. Die vorherige Boot-ID
@@ -611,9 +625,16 @@ und ohne Fehlerpause angestoßen. Die GUI zeigt die Zielanzahl in einer zusätzl
 Modus deaktiviert; beim Wechsel zurück bleiben die Werte erhalten. Die SSH-Anmeldung
 und Vorprüfung bleiben pro Server erhalten, daher sind die Reboots nicht exakt synchron.
 
-Die Vorschau zeigt alle Ziele und Prüfungen; erst „Server jetzt neu starten“ löst
-Neustarts aus. Stoppen verhindert weitere Starts, nimmt ausgelöste Reboots aber
-nicht zurück.
+Bei einer Fehlerpause zeigt die App Fehlerzahl, aktive Überwachungen und
+wartende Server. **Wartende Neustarts stoppen** lässt aktive Überwachungen
+weiterlaufen. **Überwachung beenden** stoppt lokale Abfragen und wartende
+Starts. Bereits ausgelöste Reboots laufen weiter.
+
+Das Ergebnis zeigt Anforderung, Boot-/SSH-Nachweis, Dienste und WildFly
+jeweils einzeln. **Offenen Status erneut prüfen** fragt SSH, Boot-ID und
+die konfigurierten Sollzustände erneut ab, ohne einen Neustart auszulösen.
+**Zusammenfassung kopieren** liefert Laufzeitpunkt, Zielanzahl, Nachweise
+und offene Befunde für ein Wartungsticket.
 
 Ohne **Passwort je Verbindung** gilt das obere sudo-Passwort für alle Server.
 Mit der Checkbox erscheinen verdeckte Passwortfelder je Server unter dem Benutzer.
@@ -631,7 +652,7 @@ die SSH-Anmeldung verwendet weiterhin Schlüssel/Agent.
 
 ### Massen-Neustart als Python-Skript exportieren
 
-Im geöffneten Massen-Neustart-Editor **Als Skript exportieren…** anklicken.
+Im geöffneten Massen-Neustart-Editor **Neustartskript exportieren (Python)…** anklicken.
 Die Skriptvorschau übernimmt die sichtbaren Einstellungen einschließlich der
 ungespeicherten Änderungen. **Python-Datei speichern…** schreibt diese Fassung
 als `.py`-Datei. Die Vorlagenbibliothek wird dabei nicht gespeichert.

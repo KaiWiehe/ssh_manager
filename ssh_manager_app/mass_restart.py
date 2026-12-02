@@ -347,38 +347,61 @@ def inspect_wildfly_deployments(session, user, unit, settings, cancel):
     return ("ok" if state == "active" and ready else "mismatch"), state, detail
 
 
-def check_restart_target(session, user, checks, password, cancel, report, reserve_identity=None):
-    report("preflight", "Vorprüfung gestartet")
+def check_restart_target(session, user, checks, password, cancel, report, reserve_identity=None, *, bind_endpoint=False):
+    states = {"SSH-Vertrauen": "offen", "SSH-Anmeldung": "offen", "Zielidentität": "offen",
+              "Dienste": "offen" if checks else "keine Prüfung",
+              "WildFly": "offen" if any("wildfly" in check for check in checks) else "keine Prüfung",
+              "sudo": "offen"}
+
+    def summary():
+        return " · ".join(f"{step}: {status}" for step, status in states.items())
+
+    def failed(detail, identity=None):
+        return RestartPreflight("error", detail + "\n" + summary(), identity=identity)
+
+    report("preflight", "Vorprüfung gestartet · SSH-Vertrauen, Anmeldung und Zielidentität werden geprüft")
     kind, identity = read_restart_identity(session, user, cancel)
     if kind != "identity":
-        return RestartResult("error", identity)
+        if identity == SSH_HOST_KEY_HELP:
+            states["SSH-Vertrauen"] = "blockiert"
+        elif identity == SSH_AUTHENTICATION_HELP:
+            states.update({"SSH-Vertrauen": "bestätigt", "SSH-Anmeldung": "abgelehnt"})
+        elif kind == "missing":
+            states.update({"SSH-Vertrauen": "bestätigt", "SSH-Anmeldung": "bestätigt", "Zielidentität": "blockiert"})
+        return failed(identity)
 
-    def failed(detail):
-        return RestartPreflight("error", detail, identity=identity)
-
+    states.update({"SSH-Vertrauen": "bestätigt", "SSH-Anmeldung": "bestätigt", "Zielidentität": "bestätigt"})
     if reserve_identity:
         conflict = reserve_identity(identity)
         if conflict:
-            return failed(conflict)
-    boot = RestartIdentity(identity.machine_id, identity.boot_id)
+            states["Zielidentität"] = "blockiert"
+            return failed(conflict, identity)
+    boot = identity if bind_endpoint else RestartIdentity(identity.machine_id, identity.boot_id)
+    if checks:
+        report("preflight", "SSH und Zielidentität bestätigt · Dienste werden geprüft")
     failures = []
     deployment_notes = []
     deployment_targets = {}
     deployment_failures = []
+    unit_problem = False
+    wildfly_problem = False
     for check in checks:
         unit = check["unit"]
         kind, state = _probe_restart_unit(session, user, unit, boot, cancel)
         if kind != "state":
+            unit_problem = True
             failures.append(f"{unit}: {state}")
             continue
         if "wildfly" in check:
             kind, snapshot = probe_wildfly_deployments(session, user, unit, check["wildfly"], identity, cancel)
             if kind != "snapshot":
+                wildfly_problem = True
                 failures.append(f"{unit}: WildFly · {snapshot}")
                 continue
             try:
                 expected = wildfly_expected_deployments(check["wildfly"], snapshot)
             except ValueError as error:
+                wildfly_problem = True
                 failures.append(f"{unit}: {error}")
                 continue
             deployment_targets[unit] = expected
@@ -387,21 +410,31 @@ def check_restart_target(session, user, checks, password, cancel, report, reserv
             deployment_notes.append(note)
             if failed_deployment:
                 deployment_failures.append(note)
+    if checks:
+        states["Dienste"] = "blockiert" if unit_problem else "überprüfbar"
+    if any("wildfly" in check for check in checks):
+        states["WildFly"] = "blockiert" if wildfly_problem else "offen" if unit_problem else (
+            "Vorbefund" if deployment_failures else "überprüfbar")
     if failures:
-        return failed("Vorprüfung der Dienste fehlgeschlagen\n" + "\n".join(failures))
+        return failed("Vorprüfung der Dienste fehlgeschlagen\n" + "\n".join(failures), identity)
+    report("preflight", "SSH und Zielidentität bestätigt · sudo-Berechtigung wird geprüft")
+    states["sudo"] = "blockiert"
     try:
         result, confirmed = _call_restart_sudo(session, user, password, boot, cancel, permission_check=True)
     except (OSError, subprocess.TimeoutExpired):
-        return failed("sudo-Berechtigung für reboot nicht verifiziert. SSH-Verbindung prüfen.")
+        return failed("sudo-Berechtigung für reboot nicht verifiziert. SSH-Verbindung prüfen.", identity)
     failure = _ssh_verification_error(result)
     if failure:
-        return failed(failure)
+        return failed(failure, identity)
     if result.returncode == IDENTITY_CHANGED:
-        return failed("Zielidentität oder Boot-ID hat sich während der Vorprüfung geändert.")
+        states["Zielidentität"] = "geändert"
+        return failed("Zielidentität oder Boot-ID hat sich während der Vorprüfung geändert.", identity)
     if result.returncode or not confirmed:
-        return failed("sudo-Berechtigung für reboot nicht verifiziert. sudoers und Passwortmodus prüfen.")
+        return failed("sudo-Berechtigung für reboot nicht verifiziert. sudoers und Passwortmodus prüfen.", identity)
+    states["sudo"] = "bestätigt"
     report("preflight", "\n".join(["Vorprüfung bestanden; wartet auf den gesamten Plan", *deployment_notes]))
-    return RestartPreflight("online", "\n".join(["Vorprüfung bestanden", *deployment_notes]), identity=identity,
+    return RestartPreflight("online", "\n".join(
+        [summary(), *deployment_notes]), identity=identity,
                             wildfly_expected=deployment_targets, wildfly_before=tuple(deployment_failures))
 
 
@@ -412,16 +445,18 @@ def _request_verified_reboot(session, user, password, identity, cancel, timeout,
         report("waiting_ssh", "SSH-Zeitüberschreitung nach Neustartanforderung. Warte auf Boot-ID-Nachweis.")
         return None
     except OSError:
-        return RestartResult("error", "Lokaler SSH-Fehler. Serverzustand vor einer Wiederholung prüfen.")
+        return RestartResult("error", "Lokaler SSH-Fehler. Serverzustand vor einer Wiederholung prüfen.",
+                             request_state="unknown")
     failure = _ssh_verification_error(result)
     if failure:
         return RestartResult("error", failure)
     if result.returncode == IDENTITY_CHANGED:
         return RestartResult("error", "Zielidentität oder Boot-ID hat sich seit der Vorprüfung geändert. Kein Neustart ausgelöst.")
     if result.returncode not in (0, 255):
-        return RestartResult("error", "sudo reboot fehlgeschlagen. Berechtigung und Passwortmodus prüfen.")
+        return RestartResult("error", "sudo reboot fehlgeschlagen. Berechtigung und Passwortmodus prüfen.",
+                             request_state="unknown")
     if result.returncode == 0 and confirmed:
-        report("restarting", "Neustartanforderung bestätigt; warte auf neue Boot-ID")
+        report("request_confirmed", "Neustartanforderung bestätigt; warte auf neue Boot-ID")
     else:
         report("waiting_ssh", "Status der Neustartanforderung offen; warte auf Boot-ID-Nachweis")
     return None
@@ -444,7 +479,7 @@ def wait_for_new_boot(session, user, original, deadline, cancel, report, monoton
                 return None, RestartResult("error", "SSH meldet die Boot-ID eines anderen Plan-Ziels. Neustart nicht bestätigt.")
             current = RestartIdentity(current.machine_id, current.boot_id, original.endpoint)
             if previous == current:
-                report("waiting_ssh", "SSH online und Boot-ID geändert")
+                report("boot_confirmed", "SSH online und Boot-ID geändert")
                 return current, None
             previous = current
             report("waiting_ssh", "Neue Boot-ID erkannt; warte auf zweite Abfrage")
@@ -459,18 +494,29 @@ def wait_for_new_boot(session, user, original, deadline, cancel, report, monoton
 
 
 def wait_for_restart_services(session, user, checks, identity, timeout, cancel, report, monotonic, poll_interval,
-                              wildfly_expected=None):
+                              wildfly_expected=None, *, once=False):
     deadline = monotonic() + timeout
     latest = {check["unit"]: "nicht geprüft" for check in checks}
     deployments = {check["unit"]: "nicht geprüft" for check in checks if "wildfly" in check}
+    service_results = dict.fromkeys(latest, "open")
+    deployment_results = dict.fromkeys(deployments, "open")
     failed_deployments = set()
     wildfly_expected = wildfly_expected or {}
     evidence = "Boot-ID geändert; SSH wieder erreichbar"
 
+    def outcome(results):
+        if not results:
+            return ""
+        if "mismatch" in results.values():
+            return "mismatch"
+        return "ok" if all(value == "ok" for value in results.values()) else "open"
+
     def result(status, message):
         details = [f"{check['unit']}: Soll {check['expected']}, Ist {latest[check['unit']]}" for check in checks]
         details.extend(f"{unit} · WildFly · {state}" for unit, state in deployments.items())
-        return RestartResult(status, "\n".join([evidence, message, *details]), includes_service_states=True)
+        return RestartResult(status, "\n".join([evidence, message, *details]), includes_service_states=True,
+                             boot_confirmed=True, services=outcome(service_results),
+                             deployments=outcome(deployment_results))
 
     def update_progress(values, unit, value):
         if values[unit] == value:
@@ -493,13 +539,19 @@ def wait_for_restart_services(session, user, checks, identity, timeout, cancel, 
             kind, state = _probe_restart_unit(session, user, unit, identity, cancel, timeout=min(PROBE_TIMEOUT, remaining))
             update_progress(latest, unit, state)
             if kind == "error":
+                service_results[unit] = "open"
+                if unit in deployment_results:
+                    deployment_results[unit] = "open"
+                    update_progress(deployments, unit, "nicht verifiziert · Dienstabfrage fehlgeschlagen")
                 return result("error", "Dienstprüfung fehlgeschlagen")
             service_ready = kind == "state" and state == check["expected"]
+            service_results[unit] = "ok" if service_ready else "mismatch" if kind == "state" else "open"
             matches &= service_ready
             if unit not in deployments:
                 continue
             if not service_ready:
                 failed_deployments.discard(unit)
+                deployment_results[unit] = "open"
                 update_progress(deployments, unit, "wartet auf aktiven Dienst")
                 continue
             remaining = deadline - monotonic()
@@ -510,12 +562,14 @@ def wait_for_restart_services(session, user, checks, identity, timeout, cancel, 
                                                         timeout=min(WILDFLY_PROBE_TIMEOUT, remaining))
             if kind != "snapshot":
                 failed_deployments.discard(unit)
+                deployment_results[unit] = "open"
                 update_progress(deployments, unit, snapshot)
                 if kind == "error":
                     return result("error", "WildFly-Abfrage fehlgeschlagen")
                 matches = False
                 continue
             ready, failed, detail = wildfly_deployment_result(snapshot, wildfly_expected[unit])
+            deployment_results[unit] = "ok" if ready else "mismatch" if failed else "open"
             if failed:
                 failed_deployments.add(unit)
             else:
@@ -525,6 +579,8 @@ def wait_for_restart_services(session, user, checks, identity, timeout, cancel, 
         if matches and monotonic() <= deadline and not cancel.is_set():
             return result("online", "Alle Service- und Deployment-Sollzustände erfüllt" if deployments
                           else "Alle Service-Sollzustände erfüllt")
+        if once:
+            return result("error", "Dienst- oder Deployment-Sollzustände sind noch offen.")
         cancel.wait(max(0, min(poll_interval, deadline - monotonic())))
     if cancel.is_set():
         return result("stopped", "Dienstüberwachung abgebrochen")
@@ -542,24 +598,59 @@ def run_prepared_restart(session, user, checks, take_password, original, reboot_
         return RestartResult("error", "Soll-Deployments aus der Vorprüfung fehlen. Neustart wurde nicht ausgelöst.")
     deadline = monotonic() + reboot_timeout
     report("restarting", "Sende Neustartanforderung")
+    request_state = "unknown"
+
+    def report_request(state, detail):
+        nonlocal request_state
+        if state == "request_confirmed":
+            request_state = "confirmed"
+        report(state, detail)
+
     try:
         failure = _request_verified_reboot(session, user, take_password(), original, cancel,
-                                           min(REBOOT_REQUEST_TIMEOUT, reboot_timeout), report)
+                                           min(REBOOT_REQUEST_TIMEOUT, reboot_timeout), report_request)
         if failure:
             return failure
         identity, failure = wait_for_new_boot(session, user, original, deadline, cancel, report, monotonic, poll_interval,
                                               known_boot_ids)
         if failure:
-            return failure
+            return replace(failure, request_state=request_state)
     except RestartCancelled:
-        return RestartResult("stopped", "SSH-Aufruf beendet. Zustand der Neustartanforderung unbekannt; Server prüfen.")
+        return RestartResult("stopped", "SSH-Aufruf beendet. Zustand der Neustartanforderung prüfen.",
+                             request_state=request_state)
     if not checks:
-        return RestartResult("online", "Boot-ID geändert; SSH wieder erreichbar")
+        return RestartResult("online", "Boot-ID geändert; SSH wieder erreichbar",
+                             request_state=request_state, boot_confirmed=True)
     try:
-        return wait_for_restart_services(session, user, checks, identity, service_timeout, cancel,
-                                         report, monotonic, poll_interval, wildfly_expected)
+        result = wait_for_restart_services(session, user, checks, identity, service_timeout, cancel,
+                                           report, monotonic, poll_interval, wildfly_expected)
+        return replace(result, request_state=request_state, boot_confirmed=True)
     except RestartCancelled:
-        return RestartResult("stopped", "Boot-ID geändert; Dienstüberwachung abgebrochen")
+        return RestartResult("stopped", "Boot-ID geändert; Dienstüberwachung abgebrochen",
+                             request_state=request_state, boot_confirmed=True, services="open",
+                             deployments="open" if wildfly_expected else "")
+
+
+def recheck_restart_status(session, user, checks, preflight, known_boot_ids, cancel):
+    """Compare the live target with the pre-reboot snapshot using read-only probes."""
+    original = preflight.identity
+    before = None
+    for _ in range(2):
+        kind, current = read_restart_identity(session, user, cancel)
+        if kind != "identity":
+            return RestartResult("error", current)
+        if current.machine_id != original.machine_id or (original.endpoint and current.endpoint != original.endpoint):
+            return RestartResult("error", "SSH-Ziel oder Port hat sich geändert. Boot-Nachweis bleibt offen.")
+        if current.boot_id == original.boot_id:
+            return RestartResult("error", "SSH erreichbar · ursprüngliche Boot-ID unverändert.")
+        if current.boot_id in known_boot_ids or (before is not None and before != current):
+            return RestartResult("error", "Kein stabiler neuer Boot für dieses Ziel nachgewiesen.")
+        before = current
+    if not checks:
+        return RestartResult("online", "Neuer Boot bestätigt · SSH erreichbar", boot_confirmed=True)
+    timeout = max(PROBE_TIMEOUT, len(checks) * (PROBE_TIMEOUT + WILDFLY_PROBE_TIMEOUT))
+    return wait_for_restart_services(session, user, checks, current, timeout, cancel, lambda *_: None,
+                                     time.monotonic, 0, preflight.wildfly_expected, once=True)
 
 
 def duplicate_restart_targets(targets):
@@ -599,17 +690,24 @@ def _lock_restart_identity(stack, directory, identity):
 class MassRestartRun:
     """Check every target, acquire all target locks, then admit reboots."""
 
-    def __init__(self, plan, targets, passwords, cancel, *, record_error=None):
+    def __init__(self, plan, targets, passwords, cancel, *, record_error=None,
+                 check_only=False, approved=None):
         duplicate_restart_targets(targets)
         for password in passwords:
             validate_sudo_password(password)
         self.targets, self.plan, self.passwords, self.cancel = targets, plan, passwords, cancel
         self.record_error = record_error
+        self.check_only, self.approved = check_only, approved
+        if approved is not None and (len(approved) != len(targets) or any(
+                not isinstance(result, RestartPreflight) or result.status != "online" or result.identity is None
+                for result in approved)):
+            raise ValueError("Für den aktuellen Plan fehlt die vollständige Vorprüfung.")
         self.limit, self.error_policy = execution_policy({**plan, "targets": targets})
         self.preflights, self.identity_checks, self.results = {}, {}, {}
         self.known_boot_ids = frozenset()
         self.events = queue.Queue()
         self.notices = {}
+        self.restart_evidence = {}
         self.locks = ExitStack()
         self.locked_machines = set()
         self.reserve_lock = threading.Lock()
@@ -620,6 +718,13 @@ class MassRestartRun:
 
     def _report(self, index, state, detail):
         # Each worker reports only for its own target. Full lines retain their event timestamp.
+        if state in ("restarting", "request_confirmed", "boot_confirmed"):
+            self.restart_evidence[index] = (
+                self.restart_evidence.get(index, ("unknown", False))[0] if state == "boot_confirmed"
+                else "confirmed" if state == "request_confirmed" else "unknown",
+                state == "boot_confirmed",
+            )
+            state = "waiting_ssh" if state == "boot_confirmed" else "restarting"
         if self.notices.get(index) != (state, detail):
             self.notices[index] = (state, detail)
             self.events.put((datetime.now(), index, state, detail))
@@ -633,9 +738,20 @@ class MassRestartRun:
         return RestartResult("error", detail + ". Serverzustand vor einer Wiederholung prüfen.")
 
     def _preflight(self, index):
+        approval = self.approved[index] if self.approved is not None else None
+
+        def reserve(identity):
+            if approval is not None and identity != approval.identity:
+                return "Maschine, Boot-ID oder SSH-Ziel hat sich seit der Freigabe geändert. Plan erneut prüfen."
+            return self._reserve(identity)
+
         try:
+            binding = {"bind_endpoint": True} if self.check_only or approval is not None else {}
             result = check_restart_target(*self.targets[index], self.passwords[index], self.cancel,
-                                          lambda state, detail: self._report(index, state, detail), self._reserve)
+                                          lambda state, detail: self._report(index, state, detail), reserve, **binding)
+            if (approval is not None and isinstance(result, RestartPreflight) and result.status == "online"
+                    and result.wildfly_expected != approval.wildfly_expected):
+                result = RestartResult("error", "WildFly-Soll-Deployments haben sich geändert. Plan erneut prüfen.")
         except RestartCancelled:
             result = RestartResult("not_started", "Vorprüfung abgebrochen")
         except Exception as error:
@@ -670,7 +786,7 @@ class MassRestartRun:
         try:
             preflight = self.preflights[index]
             original = preflight.identity
-            if index not in self.identity_checks and not preflight.wildfly_expected:
+            if self.approved is None and index not in self.identity_checks and not preflight.wildfly_expected:
                 original = RestartIdentity(original.machine_id, original.boot_id)
             wildfly = {"wildfly_expected": preflight.wildfly_expected} if preflight.wildfly_expected else {}
             result = run_prepared_restart(*self.targets[index], take_password, original,
@@ -681,7 +797,9 @@ class MassRestartRun:
                 result = replace(result, detail="\n".join([result.detail, *preflight.wildfly_before]))
             return result
         except Exception as error:
-            return self._unexpected(index, "Neustartüberwachung", error)
+            request, boot = self.restart_evidence.get(index, ("not_started", False))
+            return replace(self._unexpected(index, "Neustartüberwachung", error),
+                           request_state=request, boot_confirmed=boot)
 
     def _recheck_identity(self, index):
         session, user, _checks = self.targets[index]
@@ -739,13 +857,17 @@ class MassRestartRun:
             return
         self._finish_checks(errors)
 
-    @staticmethod
-    def _add_preflight_error(errors, indexes, message):
+    def _add_preflight_error(self, errors, indexes, message):
         for index in indexes:
-            detail = errors[index].detail + "\n" + message if index in errors else message
-            errors[index] = RestartResult("error", detail)
+            result = errors.get(index, self.preflights[index])
+            errors[index] = replace(result, status="error", detail=message + "\n" + result.detail)
 
     def _finish_checks(self, errors):
+        if self.check_only and not self.cancel.is_set():
+            for index in range(len(self.targets)):
+                self.results[index] = result = errors.get(index, self.preflights[index])
+                self._report(index, result.status, result.detail)
+            return
         if not errors and not self.cancel.is_set():
             self.phase = "restart"
             self.known_boot_ids = frozenset(result.identity.boot_id for result in self.preflights.values())
@@ -788,10 +910,14 @@ class MassRestartRun:
         return len(self.results) == len(self.targets)
 
     def pause_failures(self):
+        failures, _, _ = self.pause_snapshot()
+        return failures
+
+    def pause_snapshot(self):
         with self.scheduler.lock:
             if self.phase == "restart" and self.scheduler.paused and self.scheduler.pending and not self.scheduler.stopped:
-                return list(self.scheduler.failures)
-        return []
+                return list(self.scheduler.failures), self.scheduler.active, len(self.scheduler.pending)
+        return [], 0, 0
 
     def decide(self, keep_going):
         self.scheduler.decide(keep_going)
@@ -800,3 +926,5 @@ class MassRestartRun:
         with self.scheduler.lock:
             if not self.cancel.is_set() and self.scheduler.paused and self.scheduler.failures == failures:
                 self.scheduler.decide(True)
+                return True
+        return False

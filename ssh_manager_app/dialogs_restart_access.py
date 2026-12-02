@@ -15,7 +15,7 @@ from .workers import run_worker
 class RestartAccessTable(AppWindow):
     _blocks_app_shortcuts = True
 
-    def __init__(self, owner, title, hint, targets, extra_column):
+    def __init__(self, owner, title, hint, targets, extra_column, *, show_folders=False):
         super().__init__(owner)
         self.title(title)
         self.bind("<Escape>", lambda _: self.destroy())
@@ -33,8 +33,14 @@ class RestartAccessTable(AppWindow):
         pane.rowconfigure(0, weight=1)
         pane.columnconfigure(0, weight=1)
         columns = ("Server", "Ziel", "Benutzer", extra_column)
+        sizes = ((145, 86), (190, 108), (100, 65), (150, 81))
+        if show_folders:
+            columns += ("Ordner",)
+            sizes = ((178, 115), (132, 95), (78, 60), (100, 85), (125, 85))
         self.tree = ttk.Treeview(pane, columns=columns, show="headings", height=7, selectmode="browse")
-        for column, width, minimum in zip(columns, (145, 190, 100, 150), (86, 108, 65, 81), strict=True):
+        if show_folders:
+            self.tree["displaycolumns"] = ("Server", "Ordner", "Ziel", "Benutzer", extra_column)
+        for column, (width, minimum) in zip(columns, sizes, strict=True):
             self.tree.heading(column, text=column, anchor="w")
             self.tree.column(column, width=width, minwidth=minimum)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -54,7 +60,7 @@ class RestartAccessTable(AppWindow):
         self.details.configure(state="normal")
         self.details.delete("1.0", "end")
         if selected:
-            server, endpoint, user, extra = self.tree.item(selected[0], "values")
+            server, endpoint, user, extra = self.tree.item(selected[0], "values")[:4]
             line = f"{user}  ·  {endpoint}\n{server}  ·  {extra}" if extra else f"{user}  ·  {endpoint}\n{server}"
             detail = self.row_detail(selected[0])
             self.details.insert("1.0", f"{line}\n{detail}" if detail else line)

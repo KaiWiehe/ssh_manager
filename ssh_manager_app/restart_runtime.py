@@ -85,6 +85,10 @@ class RestartResult:
     status: str
     detail: str
     includes_service_states: bool = False
+    request_state: str = "not_started"
+    boot_confirmed: bool = False
+    services: str = ""
+    deployments: str = ""
 
 
 def _ssh_args(session: SshTarget, user: str, connect_timeout: int = 5, *, strict=False) -> list[str]:

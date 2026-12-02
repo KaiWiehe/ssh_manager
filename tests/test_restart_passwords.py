@@ -58,7 +58,7 @@ def test_unreadable_credentials_block_before_progress_or_reboot(monkeypatch):
     item["targets"][0]["password_protected"] = "dpapi-user-v1:YWJj"
     def forbidden(*args, **kwargs):
         pytest.fail("Must fail before any progress dialog or SSH work")
-    monkeypatch.setattr(actions, "ServerRestartProgressDialog", forbidden)
+    monkeypatch.setattr(actions, "MassRestartProgressDialog", forbidden)
     monkeypatch.setattr(actions, "MassRestartRun", forbidden)
     with pytest.raises(ValueError, match="Windows-Konto"):
         actions.run_template(None, item, resolve_targets(item, sessions), "")

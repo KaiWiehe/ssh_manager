@@ -10,6 +10,7 @@ from .restart_runtime import configured_service_check, validate_execution_option
 from .ssh_utils import connection_value
 
 TEMPLATE_COLORS = dict([("Ohne Farbe", "")] + PALETTE)
+ENVIRONMENT_LABELS = {"": "Umgebung unbekannt", "live": "Live", "test": "Test"}
 
 
 def _organization(item, parent_field):
@@ -105,6 +106,11 @@ def validate_template(item, *, runnable=False):
             normalized.append(value)
         seen.add(key)
         result["targets"].append({"key": key, "label": label, "user": user.strip(), "checks": normalized})
+        environment = target.get("environment", "")
+        if not isinstance(environment, str) or environment not in ENVIRONMENT_LABELS:
+            raise ValueError(f"{label or key}: Ungültige Umgebung.")
+        if environment:
+            result["targets"][-1]["environment"] = environment
         if "endpoint" in target:
             endpoint = target["endpoint"]
             if not isinstance(endpoint, dict):
@@ -181,5 +187,5 @@ def resolve_targets(template, sessions):
 
 
 def target_fingerprint(resolved):
-    return [(s.key, s.display_name, s.hostname, s.port, s.source, s.ssh_fixed_endpoint, user, checks)
+    return [(s.key, s.display_name, s.hostname, s.port, s.source, s.ssh_fixed_endpoint, tuple(s.folder_path), user, checks)
             for s, user, checks in resolved]
