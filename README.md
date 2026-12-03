@@ -430,13 +430,13 @@ Favoriten speichern komplette Runbooks inkl. Modus, Pfaden, Interpreter, Argumen
 
 ## Parallelität je Lauf
 
-Bei Prüfungen lässt sich **Parallelität begrenzen** direkt je Funktion/Lauf ändern
-oder ausschalten. Ohne Häkchen werden alle Ziele dieses Laufs parallel bearbeitet.
-Die bisherigen Werte bleiben nur Defaults: Hosts prüfen, Diagnose, Quellserver-Portprüfung,
-Zertifikatssuche und Dienststatus jeweils 8, DNS-Auflösung 4. Bei Hosts prüfen und
-DNS-Auswahl erscheint die Wahl vor dem Start; die anderen Werkzeuge haben sie im Dialog.
-Beim Dienststatus gilt die Auswahl unter **Dienststatus-Prüfung**, unabhängig vom
-Neustart-Ablauf der Vorlage. Einstellungen des aktuellen Laufs ändern keine anderen Läufe.
+**Hosts prüfen**, **Verbindung diagnostizieren** und **DNS/IP auflösen** starten
+ohne Rückfrage und arbeiten bis zu 24 Ziele gleichzeitig ab. Größere Auswahlen
+werden automatisch abgearbeitet, ohne zusätzliche Einstellung.
+Der Massendienststatus prüft weiterhin alle Dienste parallel. Bei aufwendigeren
+Läufen (etwa Portfreigaben von mehreren Quellservern, Zertifikaten und
+Massen-Neustarts) bleibt die Parallelität je Lauf einstellbar. Diese Wahl ändert
+keine anderen Läufe.
 
 Der TCP-Vollscan trennt **Ziel-IP-Parallelität** (Standard 1), **Portparallelität je IP**
 (Standard 64) und **Starts/s je IP** (Standard 50). Jede Begrenzung ist separat
@@ -569,7 +569,7 @@ Beim Dienst mit Soll **aktiv** über **WildFly…** die optionale
 Deployment-Prüfung einschalten. Für Standalone-WildFly den Pfad zu
 `jboss-cli.sh`, das Basisverzeichnis der systemd-Unit und die lokale
 Management-IP samt Port angeben. Die Management-Schnittstelle muss direkt
-auf diesem SSH-Host erreichbar sein. **Deployment-Prüfung testen** prüft
+auf diesem SSH-Host erreichbar sein. **Lesende Prüfung testen** prüft
 Zugriff und JVM-Zuordnung zur systemd-Prozessgruppe und listet die Deployments.
 Ohne aktiven Deployment-Scanner können die Soll-Liste und die Scan-Verzeichnisse
 leer bleiben. Bei aktivem Scanner die erwarteten Deployment-Namen und alle
@@ -592,12 +592,7 @@ sudo-Passwörter werden in beiden Fällen mit Windows-DPAPI verschlüsselt.
 
 **Plan prüfen…** öffnet die vollständige Vorschau aus dem aktuellen Entwurf.
 Änderungen speicherst du bei Bedarf separat. Die Liste zeigt je Ziel Benutzer,
-SSH-Ziel, Ordner, konfigurierte Sollzustände und die wirksame Umgebung. Im Editor
-einmal **Umgebung der Vorlage** setzen. Server mit **Wie Vorlage** übernehmen
-sie, einzelne Server dürfen abweichen. **Für alle Server übernehmen** setzt auch
-bisherige Einzelzuordnungen im Entwurf auf **Wie Vorlage** zurück. Die Umgebung
-dient der Übersicht und dem Hinweis bei gemischten Live-/Test-Läufen. Sie ändert
-weder die SSH-Verbindung noch den Neustartablauf. Auch zuvor von der Suche
+SSH-Ziel, Ordner und konfigurierte Sollzustände. Auch zuvor von der Suche
 verdeckte Häkchen gehen in die bestätigte Liste ein.
 
 Mit **Plan prüfen** per SSH Zielidentität, Boot-ID, konfigurierte Dienste,
@@ -774,6 +769,6 @@ müssen zuerst eindeutig benannt werden.
 
 ### Fenster und Text kopieren
 
-Neue Fenster dürfen beim Öffnen einmal aktiv werden; sie sperren weder das Hauptfenster noch andere Arbeitsfenster und bleiben nicht erzwungen im Vordergrund. Das gilt auch für „Server neu starten“, Eingaben, Bestätigungen und die app-eigene Dateiauswahl. Vor einer Serveraktion ist weiterhin die jeweilige Bestätigung nötig.
+Neue Fenster dürfen beim Öffnen einmal aktiv werden; sie sperren weder das Hauptfenster noch andere Arbeitsfenster und bleiben nicht erzwungen im Vordergrund. Das gilt auch für „Server neu starten“, Eingaben und Bestätigungen. Für lokale Dateien (z. B. Import und Export) öffnet sich der normale Windows-Dateidialog; beim Durchsuchen eines Servers bleibt es bei der SSH-Manager-Dateiauswahl. Vor einer Serveraktion ist weiterhin die jeweilige Bestätigung nötig.
 
 Angezeigten Text mit gedrückter linker Maustaste ziehen, um ihn zu markieren, dann **Strg+C** drücken. Beschriftungen, Tabs und Tabellenzellen bleiben beim Markieren an ihrer Position und behalten ihre Zeilenumbrüche. Normale Schaltflächen dienen der Bedienung. Bei verschiebbaren Spaltentiteln **Strg** beim Ziehen halten, um deren Text statt der Spalte auszuwählen. Die Auswahl ist schreibgeschützt; **Esc** oder ein Klick außerhalb schließt sie. Normale Klicks führen weiterhin die jeweilige Aktion aus. Eingabefelder und Textbereiche behalten ihre gewohnte Auswahlbedienung.

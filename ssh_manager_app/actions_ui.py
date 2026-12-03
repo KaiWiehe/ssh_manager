@@ -196,7 +196,10 @@ def on_selection_changed(app, count: int) -> None:
     review_button = app.__dict__.get("_selection_review_button")
     if review_button is not None:
         hidden = len(app._tree.hidden_selected_keys())
-        review_button.configure(text=f"Auswahl prüfen ({count}; {hidden} verborgen)")
+        review_button.configure(text="Auswahl", state="normal" if count else "disabled")
+        clear = app.__dict__.get("_selection_clear_button")
+        if clear is not None:
+            clear.configure(state="normal" if count else "disabled")
         dialog = app.__dict__.get("_selection_review")
         if dialog is not None and dialog.winfo_exists():
             dialog.refresh()
@@ -204,12 +207,12 @@ def on_selection_changed(app, count: int) -> None:
         app._connect_btn.config(text=f"Verbinden ({count} ausgewählt)", state=tk.NORMAL)
         status_var = app.__dict__.get("_selection_status_var")
         if status_var is not None:
-            status_var.set(f"{count} Verbindung{'en' if count != 1 else ''} ausgewählt" + (" · F2/Entf: genau ein Häkchen erforderlich" if count > 1 else ""))
+            status_var.set(f"{count} ausgewählt" + (f" ({hidden} verborgen)" if review_button is not None and hidden else ""))
     else:
         app._connect_btn.config(text="Verbinden", state=tk.DISABLED)
         status_var = app.__dict__.get("_selection_status_var")
         if status_var is not None:
-            status_var.set("Keine Verbindung ausgewählt")
+            status_var.set("Keine Auswahl")
 
 
 

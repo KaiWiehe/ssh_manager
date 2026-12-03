@@ -16,6 +16,7 @@ from .shortcuts import ShortcutAction, ShortcutManager
 from .themes import ThemePalette, appearance_accent, bootstrap_theme_for, palette_for_theme
 from .tree import SessionTree
 from .version import APP_NAME, APP_VERSION
+from .ui_chrome import post_menu
 from .workspace_style import install_workspace_styles, workspace_checkboxes, workspace_icon
 
 
@@ -79,7 +80,10 @@ def layout_toolbar_buttons(app) -> None:
         key for key in TOOLBAR_BUTTON_ORDER
         if key != "show_add_connection" and getattr(app.settings.toolbar, key)
     ]
-    enabled.extend(key for key in app.settings.toolbar.extra_actions if key in app._toolbar_buttons)
+    extras = app.__dict__.get("_extra_toolbar_catalog", {})
+    enabled.extend(key for key in app.settings.toolbar.extra_actions if key in extras or key in app._toolbar_buttons)
+    from .toolbar_actions import materialize_toolbar_buttons
+    materialize_toolbar_buttons(app)
     try:
         width = int(app.__dict__["_main_frame"].winfo_width())
     except (AttributeError, TypeError, ValueError):
@@ -799,6 +803,8 @@ def _install_toplevel_theme_hook(app: tk.Tk) -> None:
 
     def restyle_dialog(event) -> None:
         dialog = event.widget
+        if not isinstance(dialog, tk.Toplevel) or dialog.overrideredirect():
+            return
         appearance = getattr(getattr(app, "settings", None), "appearance", None)
         theme = getattr(appearance, "theme", "default")
         accent = appearance_accent(appearance)
@@ -1129,12 +1135,14 @@ def build_main_ui(self) -> None:
         if key == "show_reload":
             workspace_icon(self, button, "restart", palette)
     self._toolbar_overflow_menu = tk.Menu(quick_bar, tearoff=False)
-    self._toolbar_overflow_btn = ttk.Menubutton(
-        quick_bar,
-        text="Mehr",
-        menu=self._toolbar_overflow_menu,
-        style="Workspace.TMenubutton",
-    )
+    def show_overflow():
+        button = self._toolbar_overflow_btn
+        post_menu(self._toolbar_overflow_menu, button.winfo_rootx(),
+                  button.winfo_rooty() + button.winfo_height() + 2)
+
+    self._toolbar_overflow_btn = ttk.Button(quick_bar, text="Mehr", command=show_overflow, style="Quick.TButton")
+    workspace_icon(self, self._toolbar_overflow_btn, "chevron", palette, compound="right")
+    self._toolbar_overflow_btn.bind("<Down>", lambda _event: show_overflow(), add="+")
     ttk.Frame(controls, style="WorkspaceRule.TFrame", height=1).grid(row=2, column=0, sticky="ew")
     layout_toolbar_buttons(self)
     self._main_frame.bind("<Configure>", lambda event: _on_main_frame_resized(self, event), add="+")
@@ -1212,26 +1220,39 @@ def build_main_ui(self) -> None:
     self._tree._tv.bind("<FocusIn>", refresh_visible_details, add="+")
 
     ttk.Frame(self._main_frame, style="WorkspaceRule.TFrame", height=1).grid(row=3, column=0, sticky="ew", padx=18)
-    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(0, 4))
-    status_bar.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 8))
+    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(0, 1))
+    status_bar.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 3))
     status_bar.columnconfigure(0, weight=1)
-    self._selection_status_var = tk.StringVar(value="Keine Verbindung ausgewählt")
-    ttk.Label(status_bar, textvariable=self._selection_status_var, style="StatusBar.TLabel", wraplength=460).grid(row=0, column=0, sticky="w")
+    self._selection_status_var = tk.StringVar(value="Keine Auswahl")
+    self._filter_summary = tk.StringVar(value="")
+    self._footer_status_var = tk.StringVar()
+    status_label = ttk.Label(status_bar, textvariable=self._footer_status_var, style="StatusBar.TLabel")
+    status_label.grid(row=0, column=0, sticky="ew")
+
+    def refresh_footer_status(*_):
+        selection, filters = self._selection_status_var.get(), self._filter_summary.get()
+        self._footer_status_var.set(f"{selection}  ·  {filters}" if filters else selection)
+        clear_filters.state(("!disabled",) if filters or self._search_var.get() else ("disabled",))
+
     from .dialogs_selection import review_selection
-    self._selection_review_button = ttk.Button(status_bar, text="Auswahl prüfen (0)", command=lambda: review_selection(self))
-    self._selection_review_button.configure(style="Quick.TButton")
-    self._selection_review_button.grid(row=0, column=1, sticky="e", padx=(6, 0))
-    ttk.Button(status_bar, text="Auswahl leeren", style="Quick.TButton",
-               command=lambda: self._tree.set_all_checked(False)).grid(row=0, column=2, sticky="e", padx=(6, 0))
-
     from .session_filters import SessionFiltersDialog, apply_session_filters
-    self._filter_summary = tk.StringVar(value="Keine Zusatzfilter")
-    ttk.Label(status_bar, textvariable=self._filter_summary, style="StatusBar.TLabel", wraplength=500).grid(row=1, column=0, sticky="w", pady=(4, 0))
-    ttk.Button(status_bar, text="Filter / Ansichten…", style="Quick.TButton",
-               command=lambda: SessionFiltersDialog(self)).grid(row=1, column=1, sticky="e", pady=(4, 0))
-    ttk.Button(status_bar, text="Filter löschen", style="Quick.TButton",
-               command=lambda: apply_session_filters(self, {}, "")).grid(row=1, column=2, sticky="e", padx=(6, 0), pady=(4, 0))
 
+    def add_footer_action(column, text, icon, command):
+        button = ttk.Button(status_bar, text=text, style="Footer.TButton", command=command)
+        button.grid(row=0, column=column, sticky="e", padx=(3, 0))
+        workspace_icon(self, button, icon, palette)
+        return button
+
+    self._selection_review_button = add_footer_action(1, "Auswahl", "check", lambda: review_selection(self))
+    self._selection_clear_button = add_footer_action(2, "Leeren", "close", lambda: self._tree.set_all_checked(False))
+    add_footer_action(3, "Filter", "filter", lambda: SessionFiltersDialog(self))
+    clear_filters = add_footer_action(4, "Zurücksetzen", "close", lambda: apply_session_filters(self, {}, ""))
+    self._selection_review_button.state(("disabled",))
+    self._selection_clear_button.state(("disabled",))
+    self._selection_status_var.trace_add("write", refresh_footer_status)
+    self._filter_summary.trace_add("write", refresh_footer_status)
+    self._search_var.trace_add("write", refresh_footer_status)
+    refresh_footer_status()
 
     self._search_history_after_id = None
     self._search_var.trace_add("write", lambda *_: on_search_changed_callback(self))

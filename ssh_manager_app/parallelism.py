@@ -1,8 +1,6 @@
 """Per-run concurrency choice: zero means every selected target, never a hidden cap."""
 import tkinter as tk
-from .window_policy import AppWindow
 from tkinter import ttk
-from .window_policy import messagebox
 
 
 def worker_count(total, limit=8):
@@ -41,30 +39,3 @@ class ParallelismControl(ttk.Frame):
     def set_running(self, running):
         self.check.configure(state="disabled" if running else "normal")
         self.entry.configure(state="disabled" if running or not self.limited.get() else "normal")
-
-
-def choose_parallelism(parent, count, default=8, title="Prüfung starten"):
-    from .ui_components import fit_window_to_parent
-    window = AppWindow(parent)
-    window.title(title)
-    window.result = None
-    body = ttk.Frame(window, padding=16)
-    body.pack(fill="both", expand=True)
-    ttk.Label(body, text=f"{count} Ziel(e) für diesen Lauf").pack(anchor="w", pady=(0, 10))
-    control = ParallelismControl(body, default)
-    control.pack(fill="x")
-    def accept():
-        try:
-            window.result = control.get()
-        except ValueError as error:
-            messagebox.showwarning("Parallelität", str(error), parent=window)
-            return
-        window.destroy()
-    actions = ttk.Frame(body)
-    actions.pack(fill="x", pady=(16, 0))
-    ttk.Button(actions, text="Prüfung starten", command=accept).pack(side="right")
-    ttk.Button(actions, text="Abbrechen", command=window.destroy).pack(side="right", padx=8)
-    window.bind("<Escape>", lambda _: window.destroy())
-    fit_window_to_parent(window, parent, 700, 210)
-    parent.wait_window(window)
-    return window.result

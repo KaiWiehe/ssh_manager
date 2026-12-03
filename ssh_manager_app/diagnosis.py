@@ -125,7 +125,10 @@ def diagnose_session(session, user="", *, authenticate=False, ports=()):
     return results
 
 
-def diagnose_many(sessions, user, authenticate, ports=(), max_parallel=8):
+_DIAGNOSIS_WORKERS = 24
+
+
+def diagnose_many(sessions, user, authenticate, ports=(), max_parallel=_DIAGNOSIS_WORKERS):
     from .parallelism import worker_count
     with ThreadPoolExecutor(max_workers=worker_count(len(sessions), max_parallel)) as pool:
         return list(pool.map(lambda session: (session, diagnose_session(session, session.username or user, authenticate=authenticate, **({"ports": ports} if ports else {}))), sessions))
@@ -143,9 +146,6 @@ class ConnectionDiagnosisDialog(AppWindow):
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text=f"{len(sessions)} Ziel(e). DNS und TCP prüfen keine Anmeldung. Quellen werden nicht verändert.", wraplength=660).pack(anchor="w")
         self.authenticate = tk.BooleanVar(value=False)
-        from .parallelism import ParallelismControl
-        self.parallelism = ParallelismControl(frame)
-        self.parallelism.pack(fill="x", pady=6)
         ttk.Checkbutton(frame, text="Zusätzlich SSH-Anmeldung mit vorhandenem Schlüssel prüfen (true)", variable=self.authenticate).pack(anchor="w", pady=8)
         userrow = ttk.Frame(frame)
         userrow.pack(fill="x")
@@ -181,9 +181,9 @@ class ConnectionDiagnosisDialog(AppWindow):
         bar = ttk.Scrollbar(frame, command=self.output.yview)
         self.output.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
-        self.start_button = ttk.Button(frame, text="Diagnose starten", command=self.start)
+        self.start_button = ttk.Button(frame, text="Diagnose starten", command=self.start, style="Accent.TButton")
         self.start_button.pack(side="bottom", pady=8)
-        self.scan_button = ttk.Button(frame, text="Alle TCP-Ports prüfen (dauert sehr lange)…", command=self.open_full_scan)
+        self.scan_button = ttk.Button(frame, text="Alle TCP-Ports prüfen (dauert sehr lange)…", command=self.open_full_scan, style="DangerStrong.TButton")
         self.scan_button.pack(side="bottom", pady=4)
         self.output.pack(fill="both", expand=True)
         fit_window_to_parent(self, parent, 980, 620)
@@ -222,20 +222,17 @@ class ConnectionDiagnosisDialog(AppWindow):
     def start(self):
         try:
             ports = parse_ports(self.ports.get())
-            max_parallel = self.parallelism.get()
         except ValueError as exc:
             messagebox.showwarning("Prüfports", str(exc), parent=self)
             return
         self.save_ports()
         self.start_button.configure(state="disabled")
         self.output.delete(*self.output.get_children())
-        self.status.set("Diagnose läuft … " + (f"maximal {max_parallel} parallele Ziele." if max_parallel else "alle Ziele parallel."))
-        self.parallelism.set_running(True)
+        self.status.set("Diagnose läuft. Die Verbindungen werden parallel geprüft.")
         user, authenticate = self.user.get().strip(), self.authenticate.get()
-        run_worker(self, lambda: diagnose_many(self.sessions, user, authenticate, ports, max_parallel), self.show_results, self.failed)
+        run_worker(self, lambda: diagnose_many(self.sessions, user, authenticate, ports), self.show_results, self.failed)
 
     def show_results(self, results):
-        self.parallelism.set_running(False)
         for session, checks in results:
             item = self.output.insert("", "end", text=f"{session.display_name} ({session.hostname})", open=True)
             for step, status, detail in checks:
@@ -244,7 +241,6 @@ class ConnectionDiagnosisDialog(AppWindow):
         self.start_button.configure(state="normal")
 
     def failed(self, _error):
-        self.parallelism.set_running(False)
         self.status.set("Diagnose konnte nicht vollständig abgeschlossen werden.")
         self.start_button.configure(state="normal")
 

@@ -144,7 +144,7 @@ notes.json / settings  ──┘
 - `errors.py`: rotierendes `error.log` mit Fehlertyp/Codeposition, ohne Exception-Text, Befehle, Passwörter oder Locals.
 - `editor.py`: gemeinsamer VS-Code-Start, inklusive Windows-`code.cmd`.
 
-Aktuelle Richtung: UI/Dialog → Actions → Core/Storage/Hilfsmodule. Bestehende lokale Imports zwischen UI und Actions sind weiterhin vorhanden; diese Übersicht behauptet keinen abgeschlossenen Architekturumbau. `TerminalCommand` trägt strukturierte Tab-Argumente; nicht wieder in Shell-Strings zurückverwandeln. Host-Probes nutzen standardmäßig acht Worker mit je Lauf änderbarer/abschaltbarer Begrenzung und ignorieren alte Baumgenerationen. Neustart-Parallelität bleibt unverändert.
+Aktuelle Richtung: UI/Dialog → Actions → Core/Storage/Hilfsmodule. Bestehende lokale Imports zwischen UI und Actions sind weiterhin vorhanden; diese Übersicht behauptet keinen abgeschlossenen Architekturumbau. `TerminalCommand` trägt strukturierte Tab-Argumente; nicht wieder in Shell-Strings zurückverwandeln. Host-Probes starten ohne Rückfrage mit einem gemeinsamen Pool aus bis zu 24 Workern und ignorieren alte Baumgenerationen. Neustart-Parallelität bleibt unverändert.
 
 **Packaging**
 - `requirements.txt` / `requirements-dev.txt` – feste Laufzeit-, Test- und Build-Abhängigkeiten
@@ -316,7 +316,7 @@ Weiterhin als Konstanten relevant:
 
 ### Arbeitsweise / Abschluss
 
-- Kais Vorgabe vom 27.10.2026: keine nicht abschaltbaren Parallelitätsgrenzen. Bisherige Werte dürfen Defaults bleiben; je Funktion/Lauf muss die Begrenzung änderbar und ausschaltbar sein. `parallelism.py` stellt `ParallelismControl` und `worker_count(total, limit)` bereit; `0` bedeutet alle Ziele dieses Laufs. Keine versteckten Worker-/Startsrate-Grenzen im gewählten Alle-Modus. OS-Ressourcenfehler müssen korrekt gemeldet werden.
+- Kais Vorgabe vom 27.10.2026: keine nicht abschaltbaren Parallelitätsgrenzen. Bisherige Werte dürfen Defaults bleiben; je Funktion/Lauf muss die Begrenzung änderbar und ausschaltbar sein. `parallelism.py` stellt `ParallelismControl` und `worker_count(total, limit)` bereit; `0` bedeutet alle Ziele dieses Laufs. Keine versteckten Worker-/Startsrate-Grenzen im gewählten Alle-Modus. OS-Ressourcenfehler müssen korrekt gemeldet werden. Seit Kais Änderung vom 03.12.2026 laufen einfache Host-, Diagnose- und DNS-Prüfungen ohne zusätzlichen Parallelitätsregler automatisch mit bis zu 24 Zielen gleichzeitig; die expliziten Regler und Alle-Modi für aufwendigere Läufe bleiben.
 
 - Jede abgeschlossene Code-/UI-Änderung erhöht genau einmal die Patch-Version mit `python scripts/bump_version.py`. Reine Doku-/Notizänderungen benötigen keinen Versionssprung. Das Skript hält `ssh_manager_app/version.py` und `packaging/ssh_manager_version_info.txt` synchron.
 - Nach abgeschlossenen Änderungen in diesem Repo automatisch gezielt stagen, sinnvoll committen und `main` nach `origin` pushen, sofern der User nicht ausdrücklich etwas anderes sagt.
@@ -383,7 +383,7 @@ Wenn weiter refactort wird, zuerst die Testbasis ausbauen und erst danach weiter
 
 ### Nichtmodale Fenster und kopierbare Texte (Kai 29.10.2026)
 
-- Neue Fenster dürfen beim Öffnen einmal aktiv werden. Das Hauptfenster bleibt jederzeit bedienbar, auch während „Server neu starten“, Benutzereingaben, Bestätigungen, Hilfe und Dateiauswahl. Keine `grab_set`, `transient`, erzwungenen `topmost`- oder wiederholten Fokusaufrufe für App-Fenster. `window_policy.AppWindow` und die lokalen messagebox/simpledialog-Adapter verwenden; Dateiauswahl über `file_picker`, nicht native modale Tk-Dialoge.
+- Neue Fenster dürfen beim Öffnen einmal aktiv werden. Das Hauptfenster bleibt jederzeit bedienbar, auch während „Server neu starten“, Benutzereingaben, Bestätigungen und Hilfe. Keine `grab_set`, `transient`, erzwungenen `topmost`- oder wiederholten Fokusaufrufe für App-Fenster. `window_policy.AppWindow` und die lokalen messagebox/simpledialog-Adapter verwenden; Lokale Dateiauswahl weiterhin über `file_picker`: Standarddialoge von Windows verwenden (betriebssystemseitig modal für das aufrufende Fenster); Remote-Dateiauswahl bleibt app-eigen.
 - Bestätigungen bleiben erforderlich. `wait_window` dient nur der Rückgabereihenfolge und darf kein Grab setzen. Folgeaktionen müssen Schließen des Owners und Änderungen während der Eingabe berücksichtigen. Wiederholte Eingabe-/Startaktionen für dieselbe Ressource eng absichern, keine globale Hauptfenstersperre einführen. Lokales Undo muss Tk-Event-Reentry von synchron verschachtelten Batchänderungen unterscheiden.
 - Angezeigte Texte appweit mit Maus markieren und Strg+C kopieren lassen, ohne Datenänderungen oder Auslösen einer Aktion beim Ziehen. `text_selection` erhält normale Klicks und native Text-/Eingabefelder. Bei eigenen Dragfunktionen (Spaltenreihenfolge) bleibt normales Ziehen erhalten; Strg+Ziehen markiert deren Beschriftung. Die Auswahl ist schreibgeschützt, Esc/Klick außerhalb beendet sie.
 

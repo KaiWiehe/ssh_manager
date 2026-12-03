@@ -1,6 +1,7 @@
-"""File browser checks use temporary files only; no native dialogs or user data."""
+"""Native file-dialog routing and fallback tests with only temporary paths."""
 import tkinter as tk
 import time
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,7 +17,8 @@ def loaded(root, picker):
 
 
 @pytest.fixture
-def root():
+def root(monkeypatch):
+    monkeypatch.setattr(file_picker, "_use_native_windows_dialog", lambda: False)
     try:
         window = tk.Tk()
     except tk.TclError:
@@ -162,8 +164,56 @@ def test_waiting_file_request_cancels_when_origin_is_closed(root, tmp_path):
     assert not any(isinstance(child, file_picker.FilePicker) for child in root.winfo_children())
 
 
-def test_closing_entire_application_cancels_file_request():
+def test_closing_entire_application_cancels_file_request(monkeypatch):
+    monkeypatch.setattr(file_picker, "_use_native_windows_dialog", lambda: False)
     root = tk.Tk()
     root.withdraw()
     root.after(20, root.destroy)
     assert file_picker.askopenfilename(parent=root) == ""
+
+
+
+@pytest.mark.parametrize(("name", "cancelled", "selected"), [
+    ("askopenfilename", "", "chosen.json"),
+    ("askopenfilenames", (), ("first name.json", "second.json")),
+    ("asksaveasfilename", "", "chosen.json"),
+    ("askdirectory", "", "chosen directory"),
+])
+def test_windows_forwards_options_to_native_dialog(monkeypatch, tmp_path, name, cancelled, selected):
+    monkeypatch.setattr(file_picker, "_use_native_windows_dialog", lambda: True)
+    delegate = Mock(side_effect=(selected, ""))
+    monkeypatch.setattr(file_picker.native_filedialog, name, delegate)
+    parent = Mock()
+    options = dict(parent=parent, initialdir=tmp_path, title="Dateiauswahl")
+    if name == "asksaveasfilename":
+        options.update(initialfile="vorlage.json", defaultextension=".json",
+                       filetypes=[("JSON", "*.json")], confirmoverwrite=True)
+    elif name == "askdirectory":
+        options.update(mustexist=True)
+    else:
+        options.update(filetypes=[("JSON", "*.json")])
+    picker = getattr(file_picker, name)
+    assert picker(**options) == selected
+    expected = dict(options, initialdir=str(tmp_path))
+    delegate.assert_called_once_with(**expected)
+    assert picker(**options) == cancelled
+
+
+def test_native_request_discards_result_if_owner_closes(monkeypatch):
+    monkeypatch.setattr(file_picker, "_use_native_windows_dialog", lambda: True)
+    parent = Mock()
+    parent.winfo_exists.side_effect = (True, False)
+    native = Mock(return_value="selected.json")
+    monkeypatch.setattr(file_picker.native_filedialog, "askopenfilename", native)
+    assert file_picker.askopenfilename(parent=parent) == ""
+    native.assert_called_once_with(parent=parent)
+
+
+def test_native_dialog_is_not_opened_for_destroyed_owner(monkeypatch):
+    monkeypatch.setattr(file_picker, "_use_native_windows_dialog", lambda: True)
+    parent = Mock()
+    parent.winfo_exists.return_value = False
+    native = Mock()
+    monkeypatch.setattr(file_picker.native_filedialog, "askopenfilename", native)
+    assert file_picker.askopenfilename(parent=parent) == ""
+    native.assert_not_called()

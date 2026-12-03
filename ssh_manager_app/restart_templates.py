@@ -10,16 +10,6 @@ from .restart_runtime import configured_service_check, validate_execution_option
 from .ssh_utils import connection_value
 
 TEMPLATE_COLORS = dict([("Ohne Farbe", "")] + PALETTE)
-ENVIRONMENT_LABELS = {"": "Umgebung unbekannt", "live": "Live", "test": "Test"}
-
-
-def _environment_field(item):
-    if "environment" not in item:
-        return {}
-    value = item["environment"]
-    if not isinstance(value, str) or value not in ENVIRONMENT_LABELS:
-        raise ValueError("Ungültige Neustart-Umgebung.")
-    return {"environment": value}
 
 
 def _organization(item, parent_field):
@@ -80,9 +70,7 @@ def validate_template(item, *, runnable=False):
             raise ValueError("Vorlagen-ID und Name müssen ausgefüllt sein (maximal 200 Zeichen).")
         result[field] = value.strip()
     result.update(_organization(item, "folder"))
-    environment = _environment_field(item)
-    if environment.get("environment"):
-        result.update(environment)
+    # Old templates can still contain environment metadata. Ignore it.
     validate_execution_options(item)
     for field in ("mode", "on_error", "max_parallel", "reboot_timeout", "service_timeout"):
         result[field] = item[field]
@@ -118,7 +106,6 @@ def validate_template(item, *, runnable=False):
             normalized.append(value)
         seen.add(key)
         result["targets"].append({"key": key, "label": label, "user": user.strip(), "checks": normalized})
-        result["targets"][-1].update(_environment_field(target))
         if "endpoint" in target:
             endpoint = target["endpoint"]
             if not isinstance(endpoint, dict):

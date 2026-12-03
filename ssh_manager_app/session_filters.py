@@ -41,7 +41,7 @@ def apply_session_filters(app, filters, query, *, persist=True):
         app._search_var.set(query)
     app._tree.filter(query)
     names = {"source": "Quelle", "folder": "Ordner", "username": "Benutzer", "port": "Port"}
-    app._filter_summary.set(" · ".join(f"{names[key]}: {SOURCE_LABELS[value] if key == 'source' else value}" for key, value in filters.items()) or "Keine Zusatzfilter")
+    app._filter_summary.set(" · ".join(f"{names[key]}: {SOURCE_LABELS[value] if key == 'source' else value}" for key, value in filters.items()))
     if persist:
         from .actions_ui import persist_ui_state
         persist_ui_state(app)

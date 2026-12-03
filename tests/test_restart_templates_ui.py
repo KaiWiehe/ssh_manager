@@ -352,6 +352,13 @@ def test_wildfly_settings_editor_test_button_and_template_reopen(app, monkeypatc
 
     def choose(dialog):
         assert isinstance(dialog, WildFlyCheckDialog) and not dialog.grab_current()
+        assert "Vorlage speicherst du danach separat" in dialog.output.get("1.0", "end")
+        assert "Lesende Prüfung testen" == dialog.test_button.cget("text")
+        dialog.geometry("550x440")
+        app.update()
+        assert dialog.test_button.winfo_ismapped() and dialog.save_button.winfo_ismapped()
+        assert dialog.save_button.winfo_rooty() + dialog.save_button.winfo_height() <= (
+            dialog.winfo_rooty() + dialog.winfo_height())
         for key, variable in dialog.fields.items():
             variable.set(settings[key])
         for key, widget in dialog.lists.items():
@@ -386,35 +393,40 @@ def check_restart_preview(app, preview):
     assert not preview.running
 
 
-def test_template_environment_is_inherited_and_bulk_apply_clears_overrides(app, monkeypatch):
-    from ssh_manager_app.dialogs_restart_templates import INHERIT_ENVIRONMENT
+def test_old_environment_metadata_is_ignored_when_opening_and_resaving_template(app, monkeypatch):
+    from ssh_manager_app.restart_templates import new_template
 
-    editor = RestartTemplatesDialog(app, app._app_sessions[:2])
-    editor.environment.set("Live")
-    editor.target_table.rows[1].environment.set("Test")
-    editor.rows[1][0].set("ops")
+    old = new_template(app._app_sessions[:2])
+    old["environment"] = "live"
+    old["targets"][0]["environment"] = "test"
+    old["targets"][1]["environment"] = "unrecognized"
+    old["targets"][1]["user"] = "deploy"
+    old["targets"][0]["user"] = "ops"
+    old["targets"][0]["checks"] = [{"unit": "custom-app.service", "expected": "active"}]
+    app._initial_toolbar_search_texts["restart_templates"] = {"schema": 1, "items": [old]}
+    editor = RestartTemplatesDialog(app, [])
+    editor.list.selection_set(old["id"])
+    editor.open_selected()
+    assert not hasattr(editor, "environment")
+    assert not hasattr(editor.target_table.rows[0], "environment")
+    assert editor.rows[0][0].get() == "ops"
+    assert editor.rows[0][1].values() == old["targets"][0]["checks"]
+    draft = validate_template(editor.collect(), runnable=True)
+    assert "environment" not in draft
+    assert all("environment" not in target for target in draft["targets"])
+    preview = RestartPreview(editor, draft, resolve_targets(draft, app._app_sessions))
+    assert preview.tree.set("0", "Server") == app._app_sessions[0].display_name
+    preview.destroy()
+    editor.name.set("Migration ohne Umgebung")
+    monkeypatch.setattr("ssh_manager_app.dialogs_restart_templates.SaveTemplateChoice",
+                        lambda *_: SimpleNamespace(result=("overwrite", "Migration ohne Umgebung")))
+    monkeypatch.setattr(editor, "wait_window", lambda _: None)
     assert editor.save()
-    editor.load(editor.template)
-    assert editor.environment.get() == "Live"
-    assert [row.environment.get() for row in editor.target_table.rows] == [INHERIT_ENVIRONMENT, "Test"]
-    monkeypatch.setattr(editor, "pick", lambda: app._app_sessions[2:])
-    editor.add_targets()
-    assert editor.target_table.rows[2].environment.get() == INHERIT_ENVIRONMENT
-
-    def preview_servers():
-        template = validate_template(editor.collect(), runnable=True)
-        preview = RestartPreview(editor, template, resolve_targets(template, app._app_sessions))
-        try:
-            return [preview.tree.set(str(i), "Server") for i in range(3)]
-        finally:
-            preview.destroy()
-
-    assert [row.split(" · ")[0] for row in preview_servers()] == ["Live", "Test", "Live"]
-    editor.target_table.rows[0].environment.set("Umgebung unbekannt")
-    assert preview_servers()[0].startswith("Unbekannt · ")
-    editor.apply_template_environment()
-    assert all(row.startswith("Live · ") for row in preview_servers())
-    assert all("environment" not in entry for entry in editor.collect()["targets"])
+    saved = app._initial_toolbar_search_texts["restart_templates"]["items"][0]
+    assert saved["id"] == old["id"]
+    assert "environment" not in saved and all("environment" not in target for target in saved["targets"])
+    assert saved["targets"][0]["checks"] == old["targets"][0]["checks"]
+    editor.destroy()
 
 
 @pytest.mark.parametrize("changed", [False, True])
@@ -422,12 +434,11 @@ def test_preview_checks_unsaved_draft_without_persisting_and_invalidates_changed
         app, monkeypatch, successful_preflight, changed):
     editor = RestartTemplatesDialog(app, app._app_sessions[:1])
     editor.name.set("Ungespeicherter Testlauf")
-    editor.target_table.rows[0].environment.set("Test")
     start = MagicMock()
     monkeypatch.setattr("ssh_manager_app.actions_restart_templates.run_template", start)
 
     def view(preview):
-        assert "Test ·" in preview.tree.set("0", "Server")
+        assert preview.tree.set("0", "Server") == app._app_sessions[0].display_name
         assert not preview.transient() and preview.grab_current() is None
         check_restart_preview(app, preview)
         assert preview.approved is not None

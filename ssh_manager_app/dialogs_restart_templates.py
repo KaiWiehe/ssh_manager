@@ -14,7 +14,7 @@ from tkinter import ttk
 from .window_policy import messagebox
 import uuid
 
-from .restart_templates import (ENVIRONMENT_LABELS, all_connections, folder_paths, new_template, resolve_targets, service_check,
+from .restart_templates import (all_connections, folder_paths, new_template, resolve_targets, service_check,
                                 target_fingerprint, validate_library, validate_template)
 from .restart_runtime import MODE_LABELS
 from .ui_components import fit_window_to_parent, install_context_help
@@ -25,10 +25,6 @@ from .dialogs_restart_access import RestartAccessTable, deploy_restart_keys
 from .session_catalog import sort_connections
 from .tree import SessionTree
 from .wildfly_deployments import wildfly_plan_text
-
-
-INHERIT_ENVIRONMENT = "Wie Vorlage"
-ENVIRONMENT_VALUES = {label: key for key, label in ENVIRONMENT_LABELS.items()}
 
 
 def modal(window, parent, title, width=820, height=520, *, blocking=True):
@@ -307,7 +303,7 @@ class RestartTargetTable:
         self.scroll_top = None
         self.region = None
         self.header = ttk.Frame(canvas, style="RestartTableHead.TFrame")
-        for i, title in enumerate(("Server / Ziel und Umgebung", "Benutzer", "Dienste / Sollzustand", "Aktionen")):
+        for i, title in enumerate(("Server / Ziel", "Benutzer", "Dienste / Sollzustand", "Aktionen")):
             ttk.Label(self.header, text=title, style="RestartTableHead.TLabel", padding=(6, 7)).grid(row=0, column=i, sticky="w")
         self.add_window(self.header)
         canvas.bind("<Configure>", self.schedule_layout)
@@ -430,16 +426,11 @@ class RestartPreview(RestartAccessTable):
         self.plans = {}
         self.routes = {}
         rows = []
-        environments = Counter()
         for index, ((session, user, checks), stored) in enumerate(zip(targets, template["targets"], strict=True)):
-            environment_key = stored.get("environment", template.get("environment", ""))
-            environment = ENVIRONMENT_LABELS[environment_key]
-            environments[environment] += 1
             route = session.display_name if session.is_ssh_config_session else self.endpoint_text(session.hostname, session.port)
             self.routes[str(index)] = route
             folder = " / ".join(session.folder_path) or "Oberste Ebene"
-            prefix = environment if environment_key else "Unbekannt"
-            rows.append((f"{prefix} · {session.display_name}", route, user, "Noch nicht geprüft", folder))
+            rows.append((session.display_name, route, user, "Noch nicht geprüft", folder))
             plan = ["Ordner: " + folder, f"{'SSH-Alias' if session.is_ssh_config_session else 'Verbindung'}: {route}"]
             if self.per_connection:
                 plan.append("sudo: " + ("Passwort hinterlegt" if stored.get("password_protected") else "ohne Passwort"))
@@ -458,9 +449,8 @@ class RestartPreview(RestartAccessTable):
                     "continue": "Wartende Starts laufen bei Fehlern weiter"}[template["on_error"]]
         if self.confirm_all_count:
             behavior = "Ohne Fehlerpause"
-        groups = " / ".join(f"{count}× {label}" for label, count in environments.items())
         super().__init__(parent, f"Massen-Neustart · {template['name']}",
-                         f"{len(targets)} Server ({groups}) · {parallel} · {behavior}\n"
+                         f"{len(targets)} Server · {parallel} · {behavior}\n"
                          f"Fristen je Server: SSH-Rückkehr {template['reboot_timeout']} s · "
                          f"Dienste danach {template['service_timeout']} s",
                          rows, "Vorprüfung", show_folders=True)
@@ -481,13 +471,6 @@ class RestartPreview(RestartAccessTable):
             self.password_entry.pack(side="left", padx=8)
         if self.confirm_all_count:
             warning = f"Bis zu {len(targets)} Server können gleichzeitig ausfallen."
-        elif environments["Live"] and environments["Test"]:
-            warning = "Dieser Lauf enthält Live- und Testsysteme."
-        else:
-            warning = ""
-        if self.confirm_all_count and environments["Live"] and environments["Test"]:
-            warning += " Dieser Lauf enthält Live- und Testsysteme."
-        if warning:
             warning_label = ttk.Label(self.footer, text=warning, style="Warning.TLabel", justify="left")
             warning_label.pack(fill="x", pady=(0, 6))
             warning_label.bind("<Configure>", lambda event: warning_label.configure(wraplength=event.width), add="+")
@@ -1082,15 +1065,6 @@ class RestartTemplatesDialog(AppWindow):
         ttk.Label(header, text="Vorlagenname").pack(side="left", padx=(0, 8))
         self.name = tk.StringVar(value=self.template["name"])
         ttk.Entry(header, textvariable=self.name, width=40).pack(side="left", fill="x", expand=True)
-        self.environment = tk.StringVar(self.editor, value=ENVIRONMENT_LABELS[self.template.get("environment", "")])
-        if not self.status_only:
-            environment_bar = ttk.Frame(self.editor)
-            environment_bar.pack(fill="x", pady=(0, 10))
-            ttk.Label(environment_bar, text="Umgebung der Vorlage").pack(side="left", padx=(0, 8))
-            ttk.Combobox(environment_bar, textvariable=self.environment, values=tuple(ENVIRONMENT_VALUES),
-                         width=21, state="readonly").pack(side="left")
-            ttk.Button(environment_bar, text="Für alle Server übernehmen",
-                       command=self.apply_template_environment).pack(side="left", padx=8)
         toolbar = ttk.Frame(self.editor)
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Label(toolbar, text="Quick-Access-User:").pack(side="left")
@@ -1203,11 +1177,6 @@ class RestartTemplatesDialog(AppWindow):
             row.server_name.grid(row=0, column=0, sticky="w")
             row.server_label = label
             ttk.Label(server, text=details, wraplength=220, style="Muted.TLabel" if session else "Error.TLabel").grid(row=1, column=0, sticky="w")
-            row.environment = tk.StringVar(
-                server, value=ENVIRONMENT_LABELS[target["environment"]] if "environment" in target else INHERIT_ENVIRONMENT)
-            if not self.status_only:
-                ttk.Combobox(server, textvariable=row.environment, values=(INHERIT_ENVIRONMENT, *ENVIRONMENT_VALUES),
-                             width=18, state="readonly").grid(row=0, column=1, rowspan=2, sticky="w", padx=(12, 0))
             user = tk.StringVar(value=target["user"])
             credentials = ttk.Frame(row)
             credentials.grid(row=0, column=1, sticky="new", padx=6, pady=8)
@@ -1350,23 +1319,14 @@ class RestartTemplatesDialog(AppWindow):
             target["password_protected"] = self.collect_password(password)
         return item
 
-    def apply_template_environment(self):
-        for row in self.target_table.rows:
-            row.environment.set(INHERIT_ENVIRONMENT)
-        self.status.set(f"Alle Server verwenden die Vorlagenumgebung „{self.environment.get()}“.")
-
     def collect_settings(self):
         item = {"id": self.template["id"], "name": self.name.get().strip(),
                 "max_parallel": self.template["max_parallel"], "password_per_connection": self.password_per_connection.get()}
         item.update({field: self.template[field] for field in ("folder", "color") if field in self.template})
-        if environment := ENVIRONMENT_VALUES[self.environment.get()]:
-            item["environment"] = environment
         item["targets"] = []
-        for target, (user, checks), row in zip(self.template["targets"], self.rows, self.target_table.rows, strict=True):
+        for target, (user, checks) in zip(self.template["targets"], self.rows, strict=True):
             entry = {field: target[field] for field in ("key", "label", "endpoint") if field in target}
             entry.update(user=user.get().strip(), checks=checks.values())
-            if row.environment.get() != INHERIT_ENVIRONMENT:
-                entry["environment"] = ENVIRONMENT_VALUES[row.environment.get()]
             item["targets"].append(entry)
         item["mode"] = next(key for key, label in MODE_LABELS.items() if label == self.options["mode"].get())
         item["on_error"] = {"pausieren und nachfragen": "pause", "weitere stoppen": "stop", "weiterlaufen": "continue"}[self.options["on_error"].get()]
@@ -1511,7 +1471,8 @@ class RestartTemplatesDialog(AppWindow):
             [(session, _, _)] = resolve_targets({"targets": [{**target, "user": username}]}, all_connections(self.app))
             return partial(inspect_wildfly_deployments, session, username, unit_name, settings)
 
-        dialog = WildFlyCheckDialog(self, unit_name, checks.wildfly.get(field_row), prepare_probe)
+        dialog = WildFlyCheckDialog(self, unit_name, checks.wildfly.get(field_row), prepare_probe,
+                                    status_only=self.status_only)
         if wait_for_window(self, dialog) and dialog.saved and still_current():
             checks.set_wildfly(field, dialog.result)
 

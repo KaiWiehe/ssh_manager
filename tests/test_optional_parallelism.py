@@ -32,41 +32,57 @@ def test_control_default_all_and_validation(app):
     assert control.get() == 256
 
 
-def test_diagnosis_dispatches_selected_value_and_restores_controls(app, monkeypatch):
+def test_diagnosis_starts_without_parallelism_prompt_and_styles_actions(app, monkeypatch):
     from ssh_manager_app.diagnosis import ConnectionDiagnosisDialog
     calls = []
     monkeypatch.setattr("ssh_manager_app.diagnosis.diagnose_many", lambda *a: calls.append(a) or [])
     monkeypatch.setattr("ssh_manager_app.diagnosis.run_worker", lambda owner, work, done, fail: done(work()))
     window = ConnectionDiagnosisDialog(app, app._app_sessions)
-    window.parallelism.limited.set(False)
-    window.start()
-    assert calls[0][-1] == 0
-    assert str(window.parallelism.check.cget("state")) == "normal"
-    screenshot(window, "optional-diagnosis.png")
+    window.update()
+    assert not hasattr(window, "parallelism")
+    assert str(window.start_button.cget("style")) == "Accent.TButton"
+    assert str(window.scan_button.cget("style")) == "DangerStrong.TButton"
+    window.start_button.invoke()
+    assert calls == [(list(app._app_sessions), app.settings.default_user, False, ())]
+    assert str(window.start_button.cget("state")) == "normal"
+    screenshot(window, "diagnosis-auto-parallel.png")
     window.destroy()
 
 
-def test_host_menu_choice_reaches_pool_without_changing_dedup(monkeypatch):
+def test_twenty_diagnosis_targets_run_together_without_setting(monkeypatch):
+    from ssh_manager_app.diagnosis import diagnose_many
+
+    all_started = threading.Barrier(20, timeout=5)
+
+    def fake_probe(*args, **kwargs):
+        all_started.wait()
+        return [("DNS", "erfolgreich", "synthetic")]
+
+    monkeypatch.setattr("ssh_manager_app.diagnosis.diagnose_session", fake_probe)
+    targets = [Session(str(i), str(i), [], "test.invalid") for i in range(20)]
+    assert [session for session, _ in diagnose_many(targets, "ops", False)] == targets
+
+
+def test_hosts_start_directly_in_shared_pool_and_skip_duplicates(monkeypatch):
     from ssh_manager_app.tree import SessionTree
-    counts, submitted = [], []
-    class Pool:
-        def submit(self, *a, **k):
-            submitted.append(a)
-            future = Future()
-            future.set_result(True)
-            return future
-        def shutdown(self, **k):
-            pass
-    def factory(workers=8):
-        counts.append(workers)
-        return Pool()
+    submitted = []
+    pool = MagicMock()
+
+    def submit(*a, **k):
+        submitted.append(a)
+        future = Future()
+        future.set_result(True)
+        return future
+
+    pool.submit.side_effect = submit
+    factory = MagicMock(return_value=pool)
     monkeypatch.setattr("ssh_manager_app.tree._create_host_probe_pool", factory)
-    monkeypatch.setattr("ssh_manager_app.parallelism.choose_parallelism", lambda *a, **k: 0)
-    pairs = [(str(i), Session(str(i), str(i), [], "test.invalid")) for i in range(12)]
-    owner = SimpleNamespace(winfo_toplevel=lambda: None, bind=lambda *a, **k: None,
+    pairs = [(str(i), Session(str(i), str(i), [], "test.invalid")) for i in range(20)]
+    owner = SimpleNamespace(bind=lambda *a, **k: None,
         after=lambda *a: None, _pump_host_checks=lambda: None, _set_item_status=lambda *a: None)
-    SessionTree.check_hosts(owner, pairs, prompt=True)
-    assert counts == [8, 12] and len(submitted) == 12
+    SessionTree.check_hosts(owner, pairs + [pairs[0]])
+    factory.assert_called_once_with()
+    assert len(submitted) == 20
 
 
 @pytest.mark.parametrize("limit,expected", [(8,8), (0,12)])

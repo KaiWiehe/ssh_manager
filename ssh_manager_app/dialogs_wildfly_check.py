@@ -15,7 +15,7 @@ from .workers import run_worker
 class WildFlyCheckDialog(AppWindow):
     _blocks_app_shortcuts = True
 
-    def __init__(self, parent, unit, existing, make_probe):
+    def __init__(self, parent, unit, existing, make_probe, *, status_only=False):
         super().__init__(parent)
         self.saved = False
         self.result = None
@@ -28,55 +28,118 @@ class WildFlyCheckDialog(AppWindow):
         body = ttk.Frame(self, padding=14)
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
-        body.rowconfigure(9, weight=1)
-        ttk.Label(body, text=unit, style="DialogTitle.TLabel").grid(row=0, columnspan=2, sticky="w", pady=(0, 7))
+        body.rowconfigure(3, weight=1)
+        ttk.Label(body, text=f"WildFly-Deployments prüfen · {unit}", style="DialogTitle.TLabel").grid(
+            row=0, columnspan=2, sticky="w", pady=(0, 5))
+        mode_hint = ("Der Dienststatus zeigt, welche Deployments bereit sind."
+                     if status_only else
+                     "Die Planprüfung ermittelt die erwarteten Deployments. Nach dem Neustart wartet die App auf deren Bereitschaft.")
+        introduction = ttk.Label(body, text="Ein aktiver systemd-Dienst allein reicht nicht. " + mode_hint +
+                                 " Die Prüfung liest nur den Status und verändert keine Deployments.",
+                                 style="Muted.TLabel", wraplength=670, justify="left")
+        introduction.grid(row=1, columnspan=2, sticky="ew", pady=(0, 8))
+        body.bind("<Configure>", lambda event: introduction.configure(wraplength=event.width - 28), add="+")
         self.enabled = tk.BooleanVar(self, value=True)
-        self.enable_button = ttk.Checkbutton(body, text="WildFly-Deployments prüfen", variable=self.enabled,
-                                             command=self.update_controls)
-        self.enable_button.grid(row=1, columnspan=2, sticky="w", pady=(0, 6))
+        self.enable_button = ttk.Checkbutton(body, text="Diese Deployment-Prüfung für den Dienst verwenden",
+                                             variable=self.enabled, command=self.update_controls)
+        self.enable_button.grid(row=2, columnspan=2, sticky="w", pady=(0, 7))
+        scroll = ttk.Frame(body)
+        scroll.grid(row=3, columnspan=2, sticky="nsew")
+        scroll.columnconfigure(0, weight=1)
+        scroll.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(scroll, height=365, width=620, highlightthickness=0,
+                           background=ttk.Style(self).lookup("TFrame", "background"))
+        canvas.grid(row=0, column=0, sticky="nsew")
+        bar = ttk.Scrollbar(scroll, command=canvas.yview, orient="vertical")
+        bar.grid(row=0, column=1, sticky="ns")
+        canvas.configure(yscrollcommand=bar.set)
+        form = ttk.Frame(canvas, padding=(0, 0, 8, 0))
+        form.columnconfigure(1, weight=1)
+        form_window = canvas.create_window((0, 0), window=form, anchor="nw")
+        hints = []
+
+        def fit_form(event):
+            canvas.itemconfigure(form_window, width=event.width)
+            for hint in hints:
+                hint.configure(wraplength=max(140, event.width - 170))
+
+        canvas.bind("<Configure>", fit_form)
+        form.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        def scroll_form(event):
+            if isinstance(event.widget, tk.Text) and event.widget.yview() != (0.0, 1.0):
+                return None
+            if event.num == 4 or event.delta > 0:
+                canvas.yview_scroll(-2, "units")
+            elif event.num == 5 or event.delta < 0:
+                canvas.yview_scroll(2, "units")
+            return "break"
+
+        def bind_scroll(widget):
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                widget.bind(sequence, scroll_form, add="+")
+            for child in widget.winfo_children():
+                bind_scroll(child)
+
+        def add_hint(parent, text):
+            hint = ttk.Label(parent, text=text, style="Muted.TLabel", wraplength=500, justify="left")
+            hint.pack(anchor="w")
+            hints.append(hint)
+
         self.inputs = []
         self.fields = {}
-        for row, (key, caption, default) in enumerate((
-            ("cli_path", "Pfad zu jboss-cli.sh", ""),
-            ("base_dir", "Basisverzeichnis der Unit", ""),
-            ("address", "Lokale Management-IP", "127.0.0.1"),
-            ("port", "Management-Port", 9990),
-        ), 2):
-            ttk.Label(body, text=caption).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=3)
+        for row, (key, caption, default, hint) in enumerate((
+            ("cli_path", "WildFly-CLI", "", "Pflichtfeld. Vollständiger Pfad auf dem Server, z. B. /opt/wildfly/bin/jboss-cli.sh"),
+            ("base_dir", "Basisverzeichnis", "", "Pflichtfeld. Basis der von dieser Unit gestarteten Instanz, "
+                "z. B. /opt/wildfly/standalone (jboss.server.base.dir)"),
+            ("address", "Management-IP", "127.0.0.1",
+                "Aus Sicht des Zielservers. 127.0.0.1 lassen, wenn WildFly dort lauscht."),
+            ("port", "Management-Port", 9990, "Standard: 9990. Nur bei abweichender Konfiguration ändern."),
+        ), 0):
+            ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", padx=(0, 10), pady=(6, 0))
             value = self.fields[key] = tk.StringVar(self, value=existing.get(key, default))
-            entry = ttk.Entry(body, textvariable=value)
-            entry.grid(row=row, column=1, sticky="ew", pady=3)
+            control = ttk.Frame(form)
+            control.grid(row=row, column=1, sticky="ew", pady=(0, 3))
+            entry = ttk.Entry(control, textvariable=value)
+            entry.pack(fill="x")
+            add_hint(control, hint)
             self.inputs.append(entry)
         self.https = tk.BooleanVar(self, value=existing.get("https", False))
-        transport = ttk.Checkbutton(body, text="Management über HTTPS", variable=self.https)
-        transport.grid(row=6, column=1, sticky="w", pady=3)
+        transport = ttk.Checkbutton(form, text="HTTPS (nur wenn der Management-Zugang TLS verlangt)", variable=self.https)
+        transport.grid(row=4, column=1, sticky="w", pady=(0, 3))
         self.inputs.append(transport)
         self.lists = {}
-        for row, (key, caption) in enumerate((
-            ("expected", "Soll-Deployments\nje Zeile ein Name"),
-            ("scanner_dirs", "Scanner-Verzeichnisse\nje Zeile ein Pfad"),
-        ), 7):
-            ttk.Label(body, text=caption).grid(row=row, column=0, sticky="nw", pady=4, padx=(0, 10))
-            area = ScrolledText(body, wrap="none", height=2, width=28)
-            area.grid(row=row, column=1, sticky="ew", pady=4)
+        automatic = ("Ohne Scanner optional: Standardmäßig prüft die App die aktiven Deployments."
+                     if status_only else
+                     "Ohne Scanner optional: Die Vorprüfung ermittelt die aktiven Deployments.")
+        for row, (key, caption, hint) in enumerate((
+            ("expected", "Soll-Deployments", "Ein Name pro Zeile, z. B. webclient.war. " + automatic),
+            ("scanner_dirs", "Scanner-Verzeichnisse", "Nur bei aktivem Scanner: alle überwachten absoluten Pfade, "
+                "z. B. /opt/wildfly/standalone/deployments. Dann sind Soll-Deployments Pflicht."),
+        ), 5):
+            ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", pady=4, padx=(0, 10))
+            section = ttk.Frame(form)
+            section.grid(row=row, column=1, sticky="ew", pady=(0, 3))
+            area = ScrolledText(section, wrap="none", height=2, width=28)
+            area.pack(fill="x")
             area.insert("1.0", "\n".join(existing.get(key, [])))
+            add_hint(section, hint)
             self.lists[key] = area
             self.inputs.append(area)
-        self.output = ScrolledText(body, wrap="word", height=5, width=40, state="disabled")
-        self.output.grid(row=9, columnspan=2, sticky="nsew", pady=(6, 9))
+        bind_scroll(canvas)
+        self.output = ScrolledText(body, wrap="word", height=3, width=40, state="disabled")
+        self.output.grid(row=4, columnspan=2, sticky="nsew", pady=(4, 7))
         buttons = ttk.Frame(body)
-        buttons.grid(row=10, columnspan=2, sticky="ew")
-        self.test_button = ttk.Button(buttons, text="Deployment-Prüfung testen", command=self.test)
+        buttons.grid(row=5, columnspan=2, sticky="ew")
+        self.test_button = ttk.Button(buttons, text="Lesende Prüfung testen", command=self.test)
         self.test_button.pack(side="left")
-        self.save_button = ttk.Button(buttons, text="Übernehmen", command=self.save)
+        self.save_button = ttk.Button(buttons, text="Übernehmen", command=self.save, style="Accent.TButton")
         self.save_button.pack(side="right")
         ttk.Button(buttons, text="Abbrechen", command=self.destroy).pack(side="right", padx=6)
-        self.show("Ohne aktiven Deployment-Scanner kannst du beide Listen leer lassen. "
-                  "Dann übernimmt die Vorprüfung die von WildFly gemeldeten aktiven Deployments. "
-                  "Bei aktivem Scanner gib alle überwachten Verzeichnisse als absolute Pfade an "
-                  "und trage die erwarteten Deployment-Namen ein.")
+        self.show("Mit „Lesende Prüfung testen“ kannst du die Angaben an diesem Server prüfen. "
+                  "„Übernehmen“ fügt die Prüfung zum Dienst hinzu. Die Vorlage speicherst du danach separat.")
         self.update_controls()
-        fit_window_to_parent(self, parent, 735, 590)
+        fit_window_to_parent(self, parent, 790, 710, min_height=440)
 
     def update_controls(self):
         enabled = self.enabled.get()

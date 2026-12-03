@@ -111,8 +111,22 @@ def install_toolbar_actions(app):
         key = 'action:' + json.dumps(['Verbindung / Ordner', label], ensure_ascii=False)
         catalog[key] = ('Verbindung / Ordner → ' + label, lambda p=(label,): invoke_toolbar_action(app, 'Verbindung / Ordner', p))
     app._extra_toolbar_catalog = catalog
-    parent = app._toolbar_buttons['show_reload'].master
     for key, (label, command) in catalog.items():
         short = label.rsplit(' → ', 1)[-1]
         app._toolbar_specs[key] = (short, command)
-        app._toolbar_buttons[key] = ttk.Button(parent, text=short, style='Quick.TButton', command=command)
+
+
+def materialize_toolbar_buttons(app):
+    """Only create widgets for pinned actions; the rest are catalog data."""
+    catalog = app.__dict__.get("_extra_toolbar_catalog")
+    if catalog is None:
+        return
+    selected = set(app.settings.toolbar.extra_actions) & catalog.keys()
+    for key in tuple(app._toolbar_buttons):
+        if key in catalog and key not in selected:
+            app._toolbar_buttons.pop(key).destroy()
+    parent = app._toolbar_buttons["show_reload"].master
+    for key in selected:
+        if key not in app._toolbar_buttons:
+            label, command = app._toolbar_specs[key]
+            app._toolbar_buttons[key] = ttk.Button(parent, text=label, style="Quick.TButton", command=command)

@@ -147,11 +147,9 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         app.update()
         restart = next(widget for widget in app.winfo_children() if getattr(widget, "title", lambda: "")() == "Massen-Neustarts")
         assert len(restart.target_table.rows) == 30
-        restart.target_table.rows[0].environment.set("Test")
         restart.rows[0][1].add("nginx.service", "inactive")
         restart.rows[0][1].toggle_editor()
         app.update()
-        assert restart.target_table.rows[0].environment.get() == "Test"
         assert restart.rows[0][1].values() == [{"unit": "nginx.service", "expected": "inactive"}]
         assert sum(row.winfo_ismapped() for row in restart.target_table.rows) < 30
         restart.canvas.yview_moveto(1)
@@ -188,10 +186,50 @@ def _verify_secondary_views(app):
         app.update()
         assert [name for name, frame in settings._section_frames.items() if frame.winfo_ismapped()] == [key]
         assert str(nav.cget("style")) == "SettingsNavActive.TButton"
+    settings._nav_buttons["toolbar"].invoke()
+    app.update()
+    assert len(settings._extra_toolbar_tree.get_children()) > 100
+    assert sum(key.startswith("action:") for key in app._toolbar_buttons) < 10
+    settings._toolbar_query.set("Dienststatus")
+    app.update()
+    assert 0 < len(settings._extra_toolbar_tree.get_children()) < 20
+    assert all("dienststatus" in settings._extra_toolbar_tree.item(item, "values")[0].casefold()
+               for item in settings._extra_toolbar_tree.get_children())
+    settings._toolbar_query.set("")
     settings._nav_buttons["appearance"].invoke()
     _screenshot(app, "eleos-settings.png")
     show_main_view(app)
     app.update()
+
+    footer = app._selection_review_button.master
+    assert {widget.grid_info()["row"] for widget in footer.grid_slaves()} == {0}
+    app._toolbar_overflow_btn.invoke()
+    app.update()
+    popup = app._active_menu_popup
+    assert popup is not None
+    assert popup.panels[0][0].winfo_ismapped()
+    _screenshot(popup.panels[0][0], "eleos-overflow.png")
+    popup.close()
+    host = next(iter(app._tree._item_to_session))
+    app._tree._show_session_menu(host, x_root=220, y_root=150)
+    app.update()
+    popup = app._active_menu_popup
+    assert popup is not None and popup.panels[0][0].winfo_ismapped()
+    _screenshot(popup.panels[0][0], "eleos-context.png")
+    cascade = next(index for index, _ in popup.panels[0][2]
+                   if popup.panels[0][1].type(index) == "cascade")
+    popup._activate(0, cascade)
+    app.update()
+    assert len(popup.panels) == 2
+    popup.close()
+    assert app._active_menu_popup is None and app.grab_current() is None
+
+    from ssh_manager_app.dialogs_toast import ToastNotification
+    toast = ToastNotification(app, "Einstellungen gespeichert", duration_ms=10000)
+    app.update()
+    assert toast.winfo_ismapped() and app.grab_current() is None
+    _screenshot(toast, "eleos-toast.png")
+    toast.destroy()
 
     dialog = SessionEditDialog(app, ["Lab"], ssh_aliases=["example"], session=app._sessions[0])
     app.update()

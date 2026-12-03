@@ -30,10 +30,7 @@ def resolve_dns_for_sessions(app, sessions: list[Session]) -> None:
     if not values:
         messagebox.showwarning("Keine Hosts", "Für die Auswahl sind keine Hostnamen oder IP-Adressen hinterlegt.", parent=app)
         return
-    from .parallelism import choose_parallelism
-    limit = choose_parallelism(app, len(values), default=4, title="DNS/IP auflösen") if len(values) > 1 else 4
-    if limit is not None:
-        _resolve_values_async(app, values, max_parallel=limit)
+    _resolve_values_async(app, values)
 
 
 def resolve_dns_for_sessions_with_server_selection(app, sessions: list[Session]) -> None:
@@ -45,7 +42,7 @@ def resolve_dns_for_sessions_with_server_selection(app, sessions: list[Session])
     app.wait_window(dialog)
     if dialog.result is None:
         return
-    _resolve_values_async(app, values, dns_server=dialog.result or None, max_parallel=dialog.max_parallel)
+    _resolve_values_async(app, values, dns_server=dialog.result or None)
 
 
 def _session_lookup_values(sessions: list[Session]) -> list[tuple[str, str, str]]:
@@ -67,7 +64,7 @@ def _resolve_values_async(
     *,
     dns_server: str | None = None,
     match_sessions: list[Session] | None = None,
-    max_parallel: int = 4,
+    max_parallel: int = 24,
 ) -> None:
     progress = DnsLookupProgressDialog(app, len(values))
 

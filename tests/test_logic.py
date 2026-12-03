@@ -808,6 +808,10 @@ def test_toast_notification_places_itself_and_schedules_destroy():
     toast.geometry = MagicMock()
     toast.deiconify = MagicMock()
     toast.after = MagicMock()
+    toast.after_idle = MagicMock()
+    toast.configure = MagicMock()
+    toast.winfo_screenwidth = MagicMock(return_value=1920)
+    toast.winfo_screenheight = MagicMock(return_value=1080)
     toast.destroy = MagicMock()
     parent = SimpleNamespace(
         update_idletasks=MagicMock(),
@@ -818,24 +822,19 @@ def test_toast_notification_places_itself_and_schedules_destroy():
 
     with patch("ssh_manager_app.dialogs_toast.AppWindow.__init__", return_value=None), \
          patch("ssh_manager_app.dialogs_toast.ttk.Frame") as frame_cls, \
-         patch("ssh_manager_app.dialogs_toast.ttk.Label") as label_cls:
-        frame = MagicMock()
-        frame_cls.return_value = frame
-        label = MagicMock()
-        label_cls.return_value = label
-
+         patch("ssh_manager_app.dialogs_toast.ttk.Label") as label_cls, \
+         patch("ssh_manager_app.dialogs_toast.ttk.Button"), \
+         patch("ssh_manager_app.dialogs_toast.tk.Canvas"):
         ToastNotification.__init__(toast, parent, "Saved", duration_ms=1500)
 
     toast.withdraw.assert_called_once_with()
     toast.overrideredirect.assert_called_once_with(True)
     toast.attributes.assert_not_called()
-    frame_cls.assert_called_once_with(toast, padding=(12, 8), style="Toast.TFrame")
-    frame.pack.assert_called_once_with(fill="both", expand=True)
-    label_cls.assert_called_once_with(frame, text="Saved", style="Toast.TLabel")
-    label.pack.assert_called_once_with()
-    parent.update_idletasks.assert_called_once_with()
+    frame_cls.assert_called_once_with(toast, padding=(12, 9), style="Workspace.TFrame")
+    label_cls.assert_called_once_with(frame_cls.return_value, text="Saved", style="DialogPanel.TLabel", wraplength=380)
     toast.geometry.assert_called_once_with("180x40+404+216")
     toast.deiconify.assert_called_once_with()
+    toast.after_idle.assert_called_once()
     toast.after.assert_called_once_with(1500, toast.destroy)
 
 

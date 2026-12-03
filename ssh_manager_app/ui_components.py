@@ -167,22 +167,22 @@ class TooltipPopup:
         offset: tuple[int, int] = (12, 16),
     ) -> None:
         self._window = tk.Toplevel(master)
+        self._window.withdraw()
         self._window.wm_overrideredirect(True)
         style = ttk.Style(master)
-        background = style.lookup("TFrame", "background") or "SystemWindow"
-        foreground = style.lookup("TLabel", "foreground") or "SystemWindowText"
-        border = style.lookup("TEntry", "bordercolor") or background
+        background = style.lookup("Toast.TFrame", "background") or "#182532"
+        foreground = style.lookup("Toast.TLabel", "foreground") or "#ffffff"
         label = tk.Label(
             self._window,
             text=text,
             justify="left",
             background=background,
             foreground=foreground,
-            relief="solid",
-            borderwidth=1,
-            highlightbackground=border,
-            padx=8,
-            pady=6,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=11,
+            pady=8,
             wraplength=wraplength,
         )
         label.pack()
@@ -192,6 +192,9 @@ class TooltipPopup:
         target_x = min(target_x, max(0, self._window.winfo_screenwidth() - self._window.winfo_reqwidth() - 4))
         target_y = min(target_y, max(0, self._window.winfo_screenheight() - self._window.winfo_reqheight() - 4))
         self._window.geometry(f"+{max(0, target_x)}+{max(0, target_y)}")
+        self._window.deiconify()
+        from .ui_chrome import round_popup
+        self._window.after_idle(lambda: round_popup(self._window, 7))
 
     def destroy(self) -> None:
         self._window.destroy()

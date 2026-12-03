@@ -528,13 +528,64 @@ class SettingsView(ttk.Frame):
 
         extras = ttk.LabelFrame(frame, text="Einzelne Aktionen als Schnellauswahl", padding=10)
         extras.grid(row=3, column=0, sticky="ew", pady=12)
-        self._extra_toolbar_vars = {}
-        for index, (key, (label, _command)) in enumerate(self._app._extra_toolbar_catalog.items()):
-            var = tk.BooleanVar()
-            self._extra_toolbar_vars[key] = var
-            ttk.Checkbutton(extras, text=label, variable=var, command=self._on_toolbar_changed).grid(row=index, column=0, sticky="w", pady=3)
+        extras.columnconfigure(0, weight=1)
+        self._extra_toolbar_vars = {key: tk.BooleanVar(self) for key in self._app._extra_toolbar_catalog}
+        self._toolbar_query = tk.StringVar(self)
+        search = ttk.Frame(extras)
+        search.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        search.columnconfigure(1, weight=1)
+        ttk.Label(search, text="Aktionen suchen:").grid(row=0, column=0, padx=(0, 8))
+        ttk.Entry(search, textvariable=self._toolbar_query).grid(row=0, column=1, sticky="ew")
+        tree = self._extra_toolbar_tree = ttk.Treeview(extras, columns=("action",), show="tree headings",
+                                                      height=8, selectmode="browse")
+        tree.heading("#0", text="An", anchor="center")
+        tree.column("#0", width=42, minwidth=42, stretch=False, anchor="center")
+        tree.heading("action", text="Aktion", anchor="w")
+        tree.column("action", width=490, minwidth=160)
+        tree.grid(row=1, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(extras, command=tree.yview)
+        scrollbar.grid(row=1, column=1, sticky="ns")
+        tree.configure(yscrollcommand=scrollbar.set)
+        ttk.Label(extras, text="Klick auf An oder Leertaste schaltet die Aktion um.", style="SettingsHint.TLabel").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        def toggle(event):
+            item = tree.identify_row(event.y) if event.type == tk.EventType.ButtonPress else tree.focus()
+            if event.type == tk.EventType.ButtonPress and tree.identify_column(event.x) != "#0":
+                return None
+            if item:
+                key = self._extra_toolbar_visible[item]
+                var = self._extra_toolbar_vars[key]
+                var.set(not var.get())
+                tree.item(item, text="✓" if var.get() else "○")
+                tree.focus(item)
+                tree.selection_set(item)
+                self._on_toolbar_changed()
+                return "break"
+            return None
+
+        tree.bind("<Button-1>", toggle)
+        tree.bind("<space>", toggle)
+        self._toolbar_query.trace_add("write", self._render_extra_toolbar)
         self._add_section_tools(frame, 4, "toolbar")
         return frame
+
+    def _render_extra_toolbar(self, *_):
+        tree = self._extra_toolbar_tree
+        query = self._toolbar_query.get().casefold().split()
+        focus_key = getattr(self, "_extra_toolbar_visible", {}).get(tree.focus())
+        if children := tree.get_children():
+            tree.delete(*children)
+        self._extra_toolbar_visible = {}
+        for index, (key, (label, _)) in enumerate(self._app._extra_toolbar_catalog.items()):
+            if all(word in label.casefold() for word in query):
+                item = str(index)
+                self._extra_toolbar_visible[item] = key
+                tree.insert("", "end", iid=item, text="✓" if self._extra_toolbar_vars[key].get() else "○", values=(label,))
+                if key == focus_key:
+                    tree.focus(item)
+                    tree.selection_set(item)
+        tree.yview_moveto(0)
 
     def _build_columns_section(self) -> ttk.Frame:
         frame = self._build_section_frame("Spalten", "Lege fest, welche Tabellenspalten sichtbar sind und ziehe die sichtbaren Header in die gewünschte Reihenfolge.")
@@ -902,6 +953,8 @@ class SettingsView(ttk.Frame):
         self._content_canvas.xview_moveto(0)
         self._content_canvas.yview_moveto(0)
         self.after_idle(self._update_scroll_region)
+        if key == "toolbar" and hasattr(self, "_extra_toolbar_tree"):
+            self._render_extra_toolbar()
 
     def load_from_app(self) -> None:
         settings = self._app.settings
@@ -919,6 +972,8 @@ class SettingsView(ttk.Frame):
             var.set(bool(getattr(settings.toolbar, key)))
         for key, var in self._extra_toolbar_vars.items():
             var.set(key in settings.toolbar.extra_actions)
+        if self._active_section == "toolbar":
+            self._render_extra_toolbar()
         self._column_order_keys = self._visible_column_order(settings.toolbar)
         self._render_column_order_headers()
         for key, var in self._source_visibility_vars.items():

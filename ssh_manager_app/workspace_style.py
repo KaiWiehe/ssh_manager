@@ -66,6 +66,13 @@ def _icon(app, key, color):
         elif key == "restart":
             arc((2.5, 2.5, 13.5, 13.5), 12, 326)
             line(13.5, 2, 13.5, 6, 9.5, 6)
+        elif key == "filter":
+            line(2.5, 3.5, 13.5, 3.5, 9.5, 8, 9.5, 12, 6.5, 13, 6.5, 8, 2.5, 3.5)
+        elif key == "check":
+            line(3.2, 8, 6.4, 11.1, 13, 4.7)
+        elif key == "close":
+            line(4, 4, 12, 12)
+            line(4, 12, 12, 4)
         elif key == "settings":
             for y, stop in ((4, 10), (8, 5), (12, 9)):
                 line(2, y, stop - 2, y)
@@ -116,10 +123,14 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
 
     for name, normal, hover, pressed, disabled, foreground, padding, window_bg, focus in (
         ("TButton", palette.button_active, accent_soft, palette.selected, palette.surface_alt, ink, (10, 4), palette.bg, accent),
-        ("Quick.TButton", None, palette.button_active, accent_soft, None, ink, (9, 3), surface, accent),
+        ("Quick.TButton", None, None, None, None, ink, (9, 3), surface, accent),
+        ("Footer.TButton", None, None, None, None, ink, (4, 2), surface, accent),
+        ("MenuItem.TButton", None, palette.button_active, palette.selected, None, ink, (7, 3), surface, accent),
+        ("MenuDanger.TButton", None, danger_soft, danger_hot, None, danger, (7, 3), surface, danger),
         ("WorkspacePrimary.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 3), surface, ink),
         ("SearchHistory.TButton", search, palette.button_active, accent_soft, search, muted, (5, 1), search, accent),
         ("Accent.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 4), palette.bg, ink),
+        ("DangerStrong.TButton", "#a52622", "#90221f", "#73201d", palette.surface_alt, "#ffffff", (10, 4), palette.bg, danger),
         ("Danger.TButton", danger_soft, danger_hot, danger_hot, palette.surface_alt, danger, (10, 4), palette.bg, danger),
         ("SettingsNav.TButton", palette.nav, palette.button_active, palette.selected, palette.nav, ink, (12, 6), palette.nav, accent),
         ("SettingsNavActive.TButton", palette.selected, accent_soft, palette.selected, None, ink, (12, 6), palette.nav, accent),
@@ -137,7 +148,11 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
             ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
         ]})])
         style.configure(name, padding=padding, foreground=foreground, background=window_bg)
-        style.map(name, foreground=[("disabled", muted), ("!disabled", foreground)])
+        hover_ink = "#aedfc5" if dark else "#176444"
+        active_text = [("active", hover_ink)] if name in {"Quick.TButton", "Footer.TButton"} else []
+        style.map(name, foreground=[("disabled", muted), *active_text, ("!disabled", foreground)])
+        if name in {"MenuItem.TButton", "MenuDanger.TButton"}:
+            style.configure(name, anchor="w")
 
     menu_arrow = _element(app, style, "Workspace.menu.chevron", _icon(app, "chevron", muted), width=18)
     style.layout("Workspace.TMenubutton", [("AppButton.Quick.TButton", {"sticky": "nswe", "children": [
@@ -286,15 +301,15 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         ]})])
         style.map(f"T{kind}", foreground=[("disabled", muted), ("!disabled", ink)])
 
-    for widget, (key, primary) in app.__dict__.get("_workspace_icons", {}).items():
-        _apply_icon(app, widget, key, primary, palette)
+    for widget, (key, primary, compound) in app.__dict__.get("_workspace_icons", {}).items():
+        _apply_icon(app, widget, key, primary, palette, compound)
 
 
-def _apply_icon(app, widget, key, primary, palette):
+def _apply_icon(app, widget, key, primary, palette, compound):
     image = _keep(app, ("icon", key, primary), _icon(app, key, "#ffffff" if primary else palette.muted), element=True)
-    widget.configure(image=image, compound="left")
+    widget.configure(image=image, compound=compound)
 
 
-def workspace_icon(app, widget, key, palette, *, primary=False):
-    app.__dict__.setdefault("_workspace_icons", {})[widget] = (key, primary)
-    _apply_icon(app, widget, key, primary, palette)
+def workspace_icon(app, widget, key, palette, *, primary=False, compound="left"):
+    app.__dict__.setdefault("_workspace_icons", {})[widget] = (key, primary, compound)
+    _apply_icon(app, widget, key, primary, palette, compound)

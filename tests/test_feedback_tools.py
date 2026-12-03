@@ -57,7 +57,7 @@ def test_context_exports_use_folder_or_exact_checked_selection(app, tmp_path):
     a, b, ids = setup_hosts(app)
     app._tree.set_all_checked(True)
     menus = []
-    with patch.object(tk.Menu, 'tk_popup', autospec=True, side_effect=lambda menu, *args: menus.append(menu)):
+    with patch("ssh_manager_app.tree.post_menu", side_effect=lambda menu, *args, **kwargs: menus.append(menu)):
         app._tree._show_session_menu(ids[a.key], x_root=0, y_root=0)
     with patch('ssh_manager_app.actions_app.export_visible_sessions') as export:
         invoke(menus[-1], 'Auswahl als CSV exportieren…')

@@ -1,8 +1,7 @@
-"""Application file selectors which leave every other Tk window usable.
+"""Local file selectors: native Windows dialogs, modeless fallback elsewhere.
 
-The small filedialog-compatible API deliberately uses no native modal dialog,
-grab, transient ownership or repeated focus/lift calls. ``wait_window`` runs Tk's
-event loop while the calling action waits for its selection.
+The OS owns modality on Windows; the app adds no Tk grab. Remote host/file
+navigation does not use this module.
 """
 from __future__ import annotations
 
@@ -10,7 +9,7 @@ import fnmatch
 import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog as native_filedialog, ttk
 from .window_policy import owner_alive
 
 from .workers import run_worker
@@ -239,13 +238,46 @@ def _ask(**options):
             parent.unbind("<Destroy>", binding)
 
 
+def _use_native_windows_dialog():
+    return os.name == "nt"
+
+
+def _ask_native(dialog, cancelled, options):
+    parent = options.get("parent")
+    if parent is not None and not owner_alive(parent):
+        return cancelled
+    # Match the custom picker's support for pathlib arguments.
+    for key in ("initialdir", "initialfile"):
+        if isinstance(options.get(key), os.PathLike):
+            options[key] = os.fspath(options[key])
+    try:
+        result = dialog(**options)
+    except tk.TclError:
+        if parent is None or owner_alive(parent):
+            raise
+        return cancelled
+    if parent is not None and not owner_alive(parent):
+        return cancelled
+    return result or cancelled
+
+
 def askopenfilename(**options):
+    if _use_native_windows_dialog():
+        return _ask_native(native_filedialog.askopenfilename, "", options)
     return _ask(**options)
 
 
 def askopenfilenames(**options):
+    if _use_native_windows_dialog():
+        return tuple(_ask_native(native_filedialog.askopenfilenames, (), options))
     return _ask(multiple=True, **options)
 
 
 def asksaveasfilename(**options):
+    if _use_native_windows_dialog():
+        return _ask_native(native_filedialog.asksaveasfilename, "", options)
     return _ask(save=True, **options)
+
+
+def askdirectory(**options):
+    return _ask_native(native_filedialog.askdirectory, "", options)

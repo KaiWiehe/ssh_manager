@@ -74,7 +74,7 @@ def test_top_actions_exposes_connection_operations_and_all_app_menus(app):
 def test_native_contexts_expose_diagnosis_and_shared_actions_for_exact_scope(app):
     clicked, other, ids = setup_hosts(app)
     menus = []
-    with patch.object(tk.Menu, "tk_popup", autospec=True, side_effect=lambda menu, *args: menus.append(menu)):
+    with patch("ssh_manager_app.tree.post_menu", side_effect=lambda menu, *args, **kwargs: menus.append(menu)):
         app._tree._show_session_menu(ids[clicked.key], x_root=0, y_root=0)
     with patch("ssh_manager_app.diagnosis.ConnectionDiagnosisDialog") as diagnose:
         invoke(menus[0], "Verbindung diagnostizieren…")
@@ -82,7 +82,7 @@ def test_native_contexts_expose_diagnosis_and_shared_actions_for_exact_scope(app
     assert "Alle Aktionen für diese Verbindung" in {label for _, label in entries(menus[0])}
     folder = next(iid for iid, name in app._tree._item_to_folder_key.items() if name == "Folder")
     app._tree._tv.focus(folder)
-    with patch.object(tk.Menu, "tk_popup", autospec=True, side_effect=lambda menu, *args: menus.append(menu)):
+    with patch("ssh_manager_app.tree.post_menu", side_effect=lambda menu, *args, **kwargs: menus.append(menu)):
         app._tree._show_folder_menu(folder, x_root=0, y_root=0)
     context = child(menus[-1], "Alle Aktionen für diesen Ordner")
     refresh(context)

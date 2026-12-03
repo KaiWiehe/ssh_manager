@@ -168,9 +168,6 @@ class DnsServerDialog(AppWindow):
         )
         combo.grid(row=1, column=0, sticky="ew", pady=(0, 14))
         combo.focus_set()
-        from .parallelism import ParallelismControl
-        self.parallelism = ParallelismControl(frame, default=4, unit="Auflösungen")
-        self.parallelism.grid(row=2, column=0, sticky="ew", pady=6)
         build_dialog_actions(
             frame,
             row=3,
@@ -182,7 +179,6 @@ class DnsServerDialog(AppWindow):
     def _on_ok(self) -> None:
         try:
             dns_server = resolve_dns_server_selection(self._dns_server_var.get())
-            self.max_parallel = self.parallelism.get()
         except ValueError as exc:
             messagebox.showwarning("Ungültiger DNS-Server", str(exc), parent=self)
             return
