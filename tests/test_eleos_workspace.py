@@ -57,7 +57,36 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert app._tree.winfo_width() > 1070
         assert app._tree.winfo_height() > 470
         assert len(app._tree.get_selected_sessions()) == 0
+        from ssh_manager_app.ui import layout_toolbar_buttons
+
         search_wrap = app._search_entry.master
+        assert search_wrap.master.grid_slaves(column=2) == []
+        assert abs(search_wrap.winfo_height() - app._connect_btn.winfo_height()) <= 1
+
+        def check_dividers():
+            button_columns = sorted(int(widget.grid_info()["column"]) for widget in app._quick_bar.grid_slaves()
+                                    if widget not in app._toolbar_dividers)
+            divider_columns = sorted(int(widget.grid_info()["column"]) for widget in app._toolbar_dividers
+                                     if widget.winfo_ismapped())
+            assert divider_columns == [column + 1 for column in button_columns[:-1]]
+            return len(divider_columns)
+
+        wide_dividers = check_dividers()
+        app.geometry("650x650+25+25")
+        app.update()
+        assert 0 < check_dividers() < wide_dividers
+        app.geometry("1180x800+25+25")
+        app.update()
+        assert check_dividers() == wide_dividers
+        toolbar = app.settings.toolbar
+        app.settings.toolbar = replace(toolbar, **{key: False for key in app._toolbar_specs if not key.startswith("action:")},
+                                       extra_actions=[])
+        layout_toolbar_buttons(app)
+        app.update()
+        assert check_dividers() == 0
+        app.settings.toolbar = toolbar
+        layout_toolbar_buttons(app)
+        app.update()
         controls = search_wrap.master.master
         assert controls.grid_info()["row"] == 1
         assert app._session_area.grid_info()["row"] == 2
@@ -111,7 +140,10 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
             app.update()
             assert len(app._tree.get_selected_sessions()) == 30
             assert app._search_history_btn.cget("image")
-        app._mass_restart_button.invoke()
+        menu = app._actions_menu
+        restart_index = next(i for i in range(menu.index("end") + 1)
+                             if menu.type(i) == "command" and menu.entrycget(i, "label").startswith("Massen-Neustarts"))
+        menu.invoke(restart_index)
         app.update()
         restart = next(widget for widget in app.winfo_children() if getattr(widget, "title", lambda: "")() == "Massen-Neustarts")
         assert len(restart.target_table.rows) == 30

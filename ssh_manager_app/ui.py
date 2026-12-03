@@ -60,6 +60,9 @@ def _blend_hex(foreground: str, background: str, amount: float) -> str:
     return "#" + "".join(f"{channel:02x}" for channel in channels)
 
 
+_TOOLBAR_MAX_DIRECT = 5
+
+
 def toolbar_direct_capacity(width: int) -> int:
     """Keep the command strip compact and move the rest into overflow."""
     if width < 700:
@@ -68,7 +71,7 @@ def toolbar_direct_capacity(width: int) -> int:
         return 3
     if width < 1120:
         return 4
-    return 5
+    return _TOOLBAR_MAX_DIRECT
 
 
 def layout_toolbar_buttons(app) -> None:
@@ -96,16 +99,23 @@ def layout_toolbar_buttons(app) -> None:
     add_button = app._toolbar_buttons.get("show_add_connection")
     if add_button is not None and app.settings.toolbar.show_add_connection:
         add_button.grid(row=0, column=1, padx=(8, 0))
-    for column, key in enumerate(direct):
-        next_key = direct[column + 1] if column + 1 < len(direct) else None
-        end_of_group = next_key is not None and _TOOLBAR_GROUP.get(next_key) != _TOOLBAR_GROUP.get(key)
-        app._toolbar_buttons[key].grid(row=0, column=column, padx=(0, 16 if end_of_group else 6))
-
     overflow_button = app.__dict__.get("_toolbar_overflow_btn")
     overflow_menu = app.__dict__.get("_toolbar_overflow_menu")
-    if overflow_button is None or overflow_menu is None:
+    dividers = app._toolbar_dividers
+    for divider in dividers:
+        divider.grid_forget()
+    visible_buttons = [app._toolbar_buttons[key] for key in direct]
+    if overflow_button is not None:
+        overflow_button.grid_forget()
+        if overflow:
+            visible_buttons.append(overflow_button)
+    for index, button in enumerate(visible_buttons):
+        if index:
+            dividers[index - 1].grid(row=0, column=2 * index - 1, padx=1)
+        button.grid(row=0, column=2 * index)
+
+    if overflow_menu is None:
         return
-    overflow_button.grid_forget()
     overflow_menu.delete(0, "end")
     previous_group = None
     for key in overflow:
@@ -115,8 +125,6 @@ def layout_toolbar_buttons(app) -> None:
         label, command = app._toolbar_specs[key]
         overflow_menu.add_command(label=label, command=command)
         previous_group = group
-    if overflow:
-        overflow_button.grid(row=0, column=len(direct), padx=(0, 6))
 
 
 def _decorate(widget: tk.Misc, *, icon: str | None = None, bootstyle: str | None = None) -> None:
@@ -1062,7 +1070,7 @@ def build_main_ui(self) -> None:
     command_bar = ttk.Frame(controls, style="Workspace.TFrame")
     command_bar.grid(row=0, column=0, sticky="ew")
     command_bar.columnconfigure(0, weight=1)
-    search_wrap = ttk.Frame(command_bar, style="SearchBar.TFrame", padding=(10, 4))
+    search_wrap = ttk.Frame(command_bar, style="SearchBar.TFrame", padding=(10, 2))
     search_wrap.grid(row=0, column=0, sticky="ew", padx=(0, 10))
     search_wrap.columnconfigure(1, weight=1)
     search_icon = ttk.Label(search_wrap, style="SearchIcon.TLabel")
@@ -1105,19 +1113,15 @@ def build_main_ui(self) -> None:
         command=lambda: connect_selected_sessions_callback(self),
         state=tk.DISABLED,
     )
-    self._connect_btn.grid(row=0, column=1)
+    self._connect_btn.grid(row=0, column=1, sticky="ns")
 
-    from .actions_restart_templates import open_restart_templates
-    self._mass_restart_button = ttk.Button(
-        command_bar, text="Massen-Neustart…", style="Quick.TButton",
-        command=lambda: open_restart_templates(self, self._tree.get_selected_sessions()),
-    )
-    self._mass_restart_button.grid(row=0, column=2, padx=(6, 0))
-    workspace_icon(self, self._mass_restart_button, "restart", palette)
-
-    quick_bar = ttk.Frame(controls, style="Workspace.TFrame", padding=(0, 4, 0, 5))
+    quick_bar = ttk.Frame(controls, style="Workspace.TFrame", padding=(0, 3, 0, 3))
     quick_bar.grid(row=1, column=0, sticky="ew")
     self._quick_bar = quick_bar
+    self._toolbar_dividers = tuple(
+        ttk.Frame(quick_bar, style="WorkspaceRule.TFrame", width=1, height=14)
+        for _ in range(_TOOLBAR_MAX_DIRECT)
+    )
     self._toolbar_specs = {
         "show_select_all": ("Alle auswählen", lambda: select_all_callback(self)),
         "show_deselect_all": ("Alle abwählen", lambda: deselect_all_callback(self)),

@@ -2501,6 +2501,7 @@ def test_layout_toolbar_buttons_places_only_enabled_buttons_in_order():
     app._toolbar_specs = {key: (key, MagicMock()) for key in TOOLBAR_BUTTON_ORDER}
     app._toolbar_overflow_btn = MagicMock()
     app._toolbar_overflow_menu = MagicMock()
+    app._toolbar_dividers = tuple(MagicMock() for _ in range(5))
 
     layout_toolbar_buttons(app)
 
@@ -2508,12 +2509,15 @@ def test_layout_toolbar_buttons_places_only_enabled_buttons_in_order():
         button.grid_forget.assert_called_once()
 
     assert app._toolbar_buttons["show_expand_all"].grid.call_args.kwargs["column"] == 0
-    assert app._toolbar_buttons["show_reload"].grid.call_args.kwargs["column"] == 1
-    assert app._toolbar_buttons["show_select_all"].grid.call_args.kwargs["column"] == 2
+    assert app._toolbar_buttons["show_reload"].grid.call_args.kwargs["column"] == 2
+    assert app._toolbar_buttons["show_select_all"].grid.call_args.kwargs["column"] == 4
     assert app._toolbar_buttons["show_add_connection"].grid.call_args.kwargs["column"] == 1
     for key in ("show_deselect_all", "show_collapse_all", "show_open_tunnel",
                 "show_check_hosts", "show_restart_servers"):
         app._toolbar_buttons[key].grid.assert_not_called()
+    assert app._toolbar_overflow_btn.grid.call_args.kwargs["column"] == 6
+    assert [divider.grid.call_args.kwargs["column"] for divider in app._toolbar_dividers[:3]] == [1, 3, 5]
+    assert all(not divider.grid.called for divider in app._toolbar_dividers[3:])
     assert [call.kwargs["label"] for call in app._toolbar_overflow_menu.add_command.call_args_list] == [
         "show_check_hosts", "show_restart_servers"]
 

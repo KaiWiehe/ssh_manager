@@ -127,7 +127,8 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         style.layout(name, [(background, {"sticky": "nswe", "children": [
             ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
         ]})])
-        style.configure(name, padding=(9, 6) if prefix != "SearchHistory" else (5, 3),
+        padding = {"Quick": (9, 3), "WorkspacePrimary": (12, 3), "SearchHistory": (5, 1)}
+        style.configure(name, padding=padding[prefix],
                         foreground=foreground, background=search if prefix == "SearchHistory" else surface)
         style.map(name, foreground=[("disabled", muted), ("!disabled", foreground)])
 
@@ -138,7 +139,7 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
             ("Menubutton.label", {"sticky": "w"}),
         ]})
     ]})])
-    style.configure("Workspace.TMenubutton", padding=(9, 6), foreground=ink)
+    style.configure("Workspace.TMenubutton", padding=(9, 3), foreground=ink)
 
     field = _element(app, style, "Workspace.search.face", _tile(app, search), border=8, sticky="nswe")
     focus_field = _element(app, style, "Workspace.search.focus", _tile(app, search, accent), border=8, sticky="nswe")
@@ -148,7 +149,7 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         ("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})
     ]})])
     style.configure("SearchEntry.TEntry", fieldbackground=search, background=search,
-                    foreground=ink, insertcolor=ink, padding=(2, 5))
+                    foreground=ink, insertcolor=ink, padding=(2, 2))
     style.configure("SearchIcon.TLabel", background=search, foreground=muted)
 
     style.layout("Workspace.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
