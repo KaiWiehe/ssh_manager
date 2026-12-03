@@ -119,10 +119,12 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         ("Quick.TButton", None, palette.button_active, accent_soft, None, ink, (9, 3), surface, accent),
         ("WorkspacePrimary.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 3), surface, ink),
         ("SearchHistory.TButton", search, palette.button_active, accent_soft, search, muted, (5, 1), search, accent),
+        ("Accent.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 4), palette.bg, ink),
         ("Danger.TButton", danger_soft, danger_hot, danger_hot, palette.surface_alt, danger, (10, 4), palette.bg, danger),
         ("SettingsNav.TButton", palette.nav, palette.button_active, palette.selected, palette.nav, ink, (12, 6), palette.nav, accent),
         ("SettingsNavActive.TButton", palette.selected, accent_soft, palette.selected, None, ink, (12, 6), palette.nav, accent),
     ):
+        workspace_control = name in {"Quick.TButton", "WorkspacePrimary.TButton", "SearchHistory.TButton"}
         background = _element(app, style, "AppButton." + name, _tile(app, normal, radius=0 if name == "SettingsNav.TButton" else 7), (
             ("disabled", _tile(app, disabled)),
             ("focus pressed", _tile(app, pressed, focus)),
@@ -130,16 +132,13 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
             ("focus", _tile(app, normal, focus)),
             ("pressed", _tile(app, pressed)),
             ("active", _tile(app, hover)),
-        ), border=8, sticky="nswe")
+        ), border=8, padding=8 if workspace_control else (4, 2), sticky="nswe")
         style.layout(name, [(background, {"sticky": "nswe", "children": [
             ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
         ]})])
         style.configure(name, padding=padding, foreground=foreground, background=window_bg)
         style.map(name, foreground=[("disabled", muted), ("!disabled", foreground)])
 
-    style.layout("Accent.TButton", style.layout("WorkspacePrimary.TButton"))
-    style.configure("Accent.TButton", padding=(12, 4), background=palette.bg, foreground="#ffffff")
-    style.map("Accent.TButton", foreground=[("disabled", muted), ("!disabled", "#ffffff")])
     menu_arrow = _element(app, style, "Workspace.menu.chevron", _icon(app, "chevron", muted), width=18)
     style.layout("Workspace.TMenubutton", [("AppButton.Quick.TButton", {"sticky": "nswe", "children": [
         ("Menubutton.padding", {"sticky": "nswe", "children": [
@@ -213,7 +212,7 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
                         _tile(app, search, danger if invalid else input_line), (
                             ("disabled", _tile(app, palette.surface_alt)),
                             ("focus", _tile(app, search, danger if invalid else accent)),
-                        ), border=8, sticky="nswe")
+                        ), border=8, padding=(3, 2), sticky="nswe")
         style.layout(name, [(face, {"sticky": "nswe", "children": field_layouts[name.removeprefix("Invalid.")]})])
         style.configure(name, padding=(7, 3), fieldbackground=search, foreground=ink, insertcolor=ink,
                         selectbackground=accent, selectforeground="#ffffff")
@@ -230,7 +229,7 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
     panel_layout = [(flat_panel, {"sticky": "nswe"})]
     for name in ("TLabelframe", "DialogPanel.TLabelframe", "SettingsGroup.TLabelframe"):
         style.layout(name, panel_layout)
-        style.configure(name, borderwidth=0, labelmargins=(10, 1, 0, 3))
+        style.configure(name, borderwidth=0, labelmargins=(10, 0, 0, 3))
     for name in ("SettingsCard.TFrame", "SettingsGroup.TFrame"):
         style.configure(name, borderwidth=0, relief="flat")
 
@@ -239,17 +238,17 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         ("disabled", _tile(app, None)), ("selected focus", _tile(app, palette.selected, accent)),
         ("selected", _tile(app, palette.selected)), ("focus", _tile(app, None, accent)),
         ("active", _tile(app, palette.button_active)),
-    ), border=8, sticky="nswe")
+    ), border=8, padding=0, sticky="nswe")
     style.layout("TNotebook", [(client, {"sticky": "nswe"})])
     style.layout("TNotebook.Tab", [(tab, {"sticky": "nswe", "children": [
         ("Notebook.padding", {"sticky": "nswe", "children": [("Notebook.label", {"sticky": "nswe"})]})
     ]})])
     for name in ("TNotebook", "Restart.TNotebook"):
         style.configure(name, background=palette.bg, borderwidth=0, tabmargins=(0, 0, 0, 6))
-    for name in ("TNotebook.Tab", "Restart.TNotebook.Tab"):
-        style.configure(name, foreground=ink, padding=(12, 5))
+    for name, padding in (("TNotebook.Tab", (12, 5)), ("Restart.TNotebook.Tab", (20, 10))):
+        style.configure(name, foreground=ink, padding=padding)
         style.map(name, foreground=[("disabled", muted), ("!disabled", ink)],
-                  padding=[("selected", (12, 5)), ("!selected", (12, 5))])
+                  padding=[("selected", padding), ("!selected", padding)])
 
     # The indicator artwork changes, but Tk retains toggle and keyboard behavior.
     for kind in ("Checkbutton", "Radiobutton"):
