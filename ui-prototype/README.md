@@ -1,19 +1,16 @@
-# SSH Manager · UI-Prototyp
+# SSH Manager · UI-Prototyp 2
 
-Isolierter React-/TypeScript-/Tauri-Prototyp mit fiktiven Servern. Keine SSH-Aufrufe, keine Änderungen an den Daten der bisherigen App. Die Tauri-Hülle hat keine Befehle für Shell, Netzwerk oder App-Daten registriert.
+Eigenständige React-/TypeScript-Oberfläche mit Tauri. V2 nutzt die hellen Farben, das kompakte Raster und die schlichte Toolbar der Eleos-Workbench als Referenz. Die Hauptansicht ist ein verschachtelter Verbindungsbaum über die gesamte Arbeitsfläche, ohne Umgebungsnavigation oder permanenten Detailbereich.
+
+- Ordner und Server ankreuzen, auf- und zuklappen sowie über die Suche filtern. Die Auswahl bleibt bei Änderungen der Suche und beim Wechsel der Ansicht erhalten. Im fokussierten Baum mit Pfeiltasten navigieren und per Leertaste auswählen.
+- Massen-Neustart mit ausgewählten Einträgen öffnen, Vorlagenumgebung setzen, für alle übernehmen oder pro Server überschreiben. Pro Server mehrere Dienste mit Sollzustand aktiv/inaktiv festlegen. Der Testlauf-Haken ist ein Entwurfsfeld, kein Freigabeschalter.
+- Die Vorprüfung ist eine Simulation mit Testdaten. Kein SSH, keine Zugangsdaten, keine Änderungen an der alten App. Eingaben gelten nur für die aktuelle Sitzung.
 
 ## Start
 
-In diesem Ordner:
+In diesem Ordner `npm.cmd ci` ausführen. Für die Browser-Vorschau `npm.cmd run dev` starten und http://127.0.0.1:1420 öffnen.
 
-```powershell
-npm.cmd ci
-npm.cmd run dev
-```
-
-Preview: http://127.0.0.1:1420
-
-Windows-Desktop: `npm.cmd run tauri -- dev` (Rust, MSVC Build Tools und WebView2 erforderlich). Eigenständiger lokaler Test-Build ohne Installer: `npm.cmd run tauri -- build --no-bundle`. Ein vorhandenes WebView2 wird vorausgesetzt.
+Windows-Desktop: `npm.cmd run tauri -- dev` (Rust, MSVC Build Tools und WebView2 erforderlich). Test-EXE ohne Installer: `npm.cmd run tauri -- build --no-bundle`.
 
 ## Prüfen
 
@@ -22,6 +19,4 @@ npm.cmd run build
 npm.cmd test
 ```
 
-Die Browser-Tests nutzen den installierten Microsoft Edge. Unter **Massen-Neustart** mit 30 und 300 Testservern scrollen und dabei die Vorprüfung simulieren. Es werden nur die sichtbaren Zeilen plus ein kleiner Puffer gerendert. Statusänderungen kommen gebündelt und ändern nicht die Zeilenhöhe. Der Test prüft sichtbares Listenende, Anzahl der gerenderten Zeilen, Auswahl und Statusaktualisierung ohne Sprung an den Anfang.
-
-Die alte Tkinter-Ansicht wird nicht verändert. Ihr Layout verwaltet je Server ein Canvas-Fenster und verarbeitet Layoutänderungen separat; ob das den konkreten Ruckler verursacht, müsste in der alten App mit einem Profiler gemessen werden. Die Demo ist kein belastbarer Vorher-/Nachher-Benchmark.
+Die Browser-Tests verwenden Microsoft Edge. Sie prüfen Baum, Mehrfachauswahl, Dienste, Umgebungen und das virtualisierte Scrollen mit 30 und 300 Testservern während der Vorprüfung. Die Virtualisierung verwendet feste Zeilenhöhen; die Dienstbearbeitung läuft in einem separaten Dialog. Das ist kein Vorher-/Nachher-Benchmark der alten Tkinter-App.
