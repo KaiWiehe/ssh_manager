@@ -20,10 +20,10 @@ class ThemePalette:
 
 THEME_PALETTES: dict[str, ThemePalette] = {
     "modern_light": ThemePalette(
-        bg="#f8f9f5",
+        bg="#ffffff",
         surface="#ffffff",
         surface_alt="#eff3f6",
-        nav="#eef3ef",
+        nav="#f0f6f2",
         border="#cfd9e0",
         text="#182532",
         muted="#586872",

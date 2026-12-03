@@ -80,6 +80,7 @@ def run_build(root, env):
         env=env,
         capture_output=True,
         text=True,
+        errors="replace",  # Windows startup errors may include OEM-encoded text.
         timeout=30,
     )
 

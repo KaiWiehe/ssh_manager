@@ -1,4 +1,4 @@
-"""Lightweight native styling for the connection workspace, not its dialogs."""
+"""Shared native Eleos-style elements for the connection workspace and dialogs."""
 from __future__ import annotations
 
 import io
@@ -109,31 +109,39 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
     style.configure("HeaderVersion.TLabel", background=search, foreground=muted)
     style.configure("WorkspaceRule.TFrame", background=palette.border)
 
-    for prefix, fills, foreground in (
-        ("Quick", (None, palette.button_active, accent_soft, None), ink),
-        ("WorkspacePrimary", (accent, accent, accent, button_disabled), "#ffffff"),
-        ("SearchHistory", (search, palette.button_active, accent_soft, search), muted),
+    danger = "#fca5a5" if dark else "#b42318"
+    danger_soft = "#402528" if dark else "#fff2f0"
+    danger_hot = "#552e32" if dark else "#fde5e1"
+    input_line = palette.border
+
+    for name, normal, hover, pressed, disabled, foreground, padding, window_bg, focus in (
+        ("TButton", palette.button_active, accent_soft, palette.selected, palette.surface_alt, ink, (10, 4), palette.bg, accent),
+        ("Quick.TButton", None, palette.button_active, accent_soft, None, ink, (9, 3), surface, accent),
+        ("WorkspacePrimary.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 3), surface, ink),
+        ("SearchHistory.TButton", search, palette.button_active, accent_soft, search, muted, (5, 1), search, accent),
+        ("Danger.TButton", danger_soft, danger_hot, danger_hot, palette.surface_alt, danger, (10, 4), palette.bg, danger),
+        ("SettingsNav.TButton", palette.nav, palette.button_active, palette.selected, palette.nav, ink, (12, 6), palette.nav, accent),
+        ("SettingsNavActive.TButton", palette.selected, accent_soft, palette.selected, None, ink, (12, 6), palette.nav, accent),
     ):
-        normal, hover, pressed, disabled = fills
-        background = _element(app, style, f"Workspace.{prefix}.face", _tile(app, normal), (
+        background = _element(app, style, "AppButton." + name, _tile(app, normal, radius=0 if name == "SettingsNav.TButton" else 7), (
             ("disabled", _tile(app, disabled)),
-            ("focus pressed", _tile(app, pressed, accent if prefix != "WorkspacePrimary" else ink)),
-            ("focus active", _tile(app, hover, accent if prefix != "WorkspacePrimary" else ink)),
-            ("focus", _tile(app, normal, accent if prefix != "WorkspacePrimary" else ink)),
+            ("focus pressed", _tile(app, pressed, focus)),
+            ("focus active", _tile(app, hover, focus)),
+            ("focus", _tile(app, normal, focus)),
             ("pressed", _tile(app, pressed)),
             ("active", _tile(app, hover)),
         ), border=8, sticky="nswe")
-        name = f"{prefix}.TButton"
         style.layout(name, [(background, {"sticky": "nswe", "children": [
             ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
         ]})])
-        padding = {"Quick": (9, 3), "WorkspacePrimary": (12, 3), "SearchHistory": (5, 1)}
-        style.configure(name, padding=padding[prefix],
-                        foreground=foreground, background=search if prefix == "SearchHistory" else surface)
+        style.configure(name, padding=padding, foreground=foreground, background=window_bg)
         style.map(name, foreground=[("disabled", muted), ("!disabled", foreground)])
 
+    style.layout("Accent.TButton", style.layout("WorkspacePrimary.TButton"))
+    style.configure("Accent.TButton", padding=(12, 4), background=palette.bg, foreground="#ffffff")
+    style.map("Accent.TButton", foreground=[("disabled", muted), ("!disabled", "#ffffff")])
     menu_arrow = _element(app, style, "Workspace.menu.chevron", _icon(app, "chevron", muted), width=18)
-    style.layout("Workspace.TMenubutton", [("Workspace.Quick.face", {"sticky": "nswe", "children": [
+    style.layout("Workspace.TMenubutton", [("AppButton.Quick.TButton", {"sticky": "nswe", "children": [
         ("Menubutton.padding", {"sticky": "nswe", "children": [
             (menu_arrow, {"side": "right", "sticky": ""}),
             ("Menubutton.label", {"sticky": "w"}),
@@ -167,6 +175,117 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         (thumb, {"sticky": "nswe", "unit": 1}),
     ]})])
     style.configure("Workspace.Vertical.TScrollbar", troughcolor=surface, bordercolor=surface)
+
+    # Reuse the workspace table and scrollbar layouts in every secondary view.
+    style.layout("Treeview", style.layout("Workspace.Treeview"))
+    style.layout("Treeview.Heading", style.layout("Workspace.Treeview.Heading"))
+    style.configure("Treeview.Heading", background=search, foreground=ink, padding=(7, 6))
+    style.layout("Vertical.TScrollbar", style.layout("Workspace.Vertical.TScrollbar"))
+    horizontal_thumb = _element(app, style, "App.Horizontal.Scrollbar.thumb",
+                                _tile(app, palette.border, radius=5),
+                                (("active", _tile(app, muted, radius=5)),), border=5, width=28, height=8)
+    style.layout("Horizontal.TScrollbar", [("Horizontal.Scrollbar.trough", {"sticky": "we", "children": [
+        (horizontal_thumb, {"sticky": "nswe", "unit": 1}),
+    ]})])
+    for axis in ("Vertical", "Horizontal"):
+        style.configure(f"{axis}.TScrollbar", troughcolor=surface, bordercolor=surface)
+
+    style.layout("TMenubutton", style.layout("Workspace.TMenubutton"))
+    style.configure("TMenubutton", padding=(10, 4), background=palette.bg, foreground=ink)
+
+    field_layouts = {
+        "TEntry": [("Entry.padding", {"sticky": "nswe", "children": [("Entry.textarea", {"sticky": "nswe"})]})],
+        "TCombobox": [("Combobox.padding", {"sticky": "nswe", "children": [
+            ("Combobox.downarrow", {"side": "right", "sticky": ""}),
+            ("Combobox.textarea", {"sticky": "nswe"}),
+        ]})],
+        "TSpinbox": [
+            ("null", {"side": "right", "sticky": "ns", "children": [
+                ("Spinbox.uparrow", {"side": "top", "sticky": "e"}),
+                ("Spinbox.downarrow", {"side": "bottom", "sticky": "e"}),
+            ]}),
+            ("Spinbox.padding", {"sticky": "nswe", "children": [("Spinbox.textarea", {"sticky": "nswe"})]}),
+        ],
+    }
+    for name in (*field_layouts, "Invalid.TEntry", "Invalid.TCombobox"):
+        invalid = name.startswith("Invalid.")
+        face = _element(app, style, "AppField." + name,
+                        _tile(app, search, danger if invalid else input_line), (
+                            ("disabled", _tile(app, palette.surface_alt)),
+                            ("focus", _tile(app, search, danger if invalid else accent)),
+                        ), border=8, sticky="nswe")
+        style.layout(name, [(face, {"sticky": "nswe", "children": field_layouts[name.removeprefix("Invalid.")]})])
+        style.configure(name, padding=(7, 3), fieldbackground=search, foreground=ink, insertcolor=ink,
+                        selectbackground=accent, selectforeground="#ffffff")
+        style.map(name, fieldbackground=[("disabled", palette.surface_alt), ("!disabled", search)],
+                  foreground=[("disabled", muted), ("!disabled", ink)])
+
+    for axis in ("Horizontal", "Vertical"):
+        rule = _element(app, style, "App." + axis + ".separator",
+                        _tile(app, palette.border, radius=0), width=1, height=1, sticky="nswe")
+        style.layout(axis + ".TSeparator", [(rule, {"sticky": "nswe"})])
+
+    # Unboxed sections; use a small top divider in danger areas instead.
+    flat_panel = _element(app, style, "App.Panel", _tile(app, surface), border=8, sticky="nswe")
+    panel_layout = [(flat_panel, {"sticky": "nswe"})]
+    for name in ("TLabelframe", "DialogPanel.TLabelframe", "SettingsGroup.TLabelframe"):
+        style.layout(name, panel_layout)
+        style.configure(name, borderwidth=0, labelmargins=(10, 1, 0, 3))
+    for name in ("SettingsCard.TFrame", "SettingsGroup.TFrame"):
+        style.configure(name, borderwidth=0, relief="flat")
+
+    client = _element(app, style, "App.Notebook.client", _tile(app, surface, radius=0), sticky="nswe")
+    tab = _element(app, style, "App.Notebook.tab", _tile(app, None), (
+        ("disabled", _tile(app, None)), ("selected focus", _tile(app, palette.selected, accent)),
+        ("selected", _tile(app, palette.selected)), ("focus", _tile(app, None, accent)),
+        ("active", _tile(app, palette.button_active)),
+    ), border=8, sticky="nswe")
+    style.layout("TNotebook", [(client, {"sticky": "nswe"})])
+    style.layout("TNotebook.Tab", [(tab, {"sticky": "nswe", "children": [
+        ("Notebook.padding", {"sticky": "nswe", "children": [("Notebook.label", {"sticky": "nswe"})]})
+    ]})])
+    for name in ("TNotebook", "Restart.TNotebook"):
+        style.configure(name, background=palette.bg, borderwidth=0, tabmargins=(0, 0, 0, 6))
+    for name in ("TNotebook.Tab", "Restart.TNotebook.Tab"):
+        style.configure(name, foreground=ink, padding=(12, 5))
+        style.map(name, foreground=[("disabled", muted), ("!disabled", ink)],
+                  padding=[("selected", (12, 5)), ("!selected", (12, 5))])
+
+    # The indicator artwork changes, but Tk retains toggle and keyboard behavior.
+    for kind in ("Checkbutton", "Radiobutton"):
+        radio = kind == "Radiobutton"
+        def indicator(on, color, *, mixed=False, focus=False):
+            def draw(canvas, scale):
+                bounds = (scale, scale, 15 * scale - 1, 15 * scale - 1)
+                fill = color if on and not radio else surface
+                if radio:
+                    canvas.ellipse(bounds, fill=fill, outline=color, width=scale)
+                    if on:
+                        canvas.ellipse((4 * scale, 4 * scale, 12 * scale - 1, 12 * scale - 1), fill=color)
+                else:
+                    canvas.rounded_rectangle(bounds, radius=3 * scale, fill=fill, outline=color, width=scale)
+                    if mixed:
+                        canvas.line((4 * scale, 8 * scale, 11 * scale, 8 * scale), fill="#ffffff", width=2 * scale)
+                    elif on:
+                        canvas.line([(x * scale, y * scale) for x, y in ((4.5, 8), (6.8, 10.3), (11.5, 5.5))],
+                                    fill="#ffffff", width=round(1.6 * scale), joint="curve")
+                if focus:
+                    canvas.rectangle((0, 0, 16 * scale - 1, 16 * scale - 1), outline=accent, width=scale // 2)
+            return _render(app, 16, draw)
+        mark = _element(app, style, f"App.{kind}.indicator", indicator(False, muted), (
+            ("disabled selected", indicator(True, muted)),
+            ("disabled alternate", indicator(True, muted, mixed=True)),
+            ("disabled", indicator(False, palette.border)),
+            ("focus selected", indicator(True, accent, focus=True)),
+            ("focus alternate", indicator(True, accent, mixed=True, focus=True)),
+            ("focus", indicator(False, accent, focus=True)),
+            ("alternate", indicator(True, accent, mixed=True)),
+            ("selected", indicator(True, accent)),
+        ), width=21, sticky="w")
+        style.layout(f"T{kind}", [(f"{kind}.padding", {"sticky": "nswe", "children": [
+            (mark, {"side": "left", "sticky": "w"}), (f"{kind}.label", {"side": "left", "sticky": "w"}),
+        ]})])
+        style.map(f"T{kind}", foreground=[("disabled", muted), ("!disabled", ink)])
 
     for widget, (key, primary) in app.__dict__.get("_workspace_icons", {}).items():
         _apply_icon(app, widget, key, primary, palette)

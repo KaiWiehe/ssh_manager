@@ -576,6 +576,11 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     tree_font = (getattr(appearance, "tree_font_family", "Segoe UI"), getattr(appearance, "tree_font_size", 10))
     tree_row_height = getattr(appearance, "tree_row_height", 28)
     app.option_add("*Menu.font", f"{{{ui_font[0]}}} {ui_font[1]}")
+    app.option_add("*Canvas.background", bg)
+    for widget_class in ("Text", "Listbox"):
+        app.option_add(f"*{widget_class}.borderWidth", 0)
+        app.option_add(f"*{widget_class}.relief", "flat")
+        app.option_add(f"*{widget_class}.highlightThickness", 1)
     style.configure(".", background=bg, foreground=text, font=ui_font)
     style.configure("TFrame", background=bg)
     style.configure("TLabel", background=bg, foreground=text)
@@ -729,36 +734,15 @@ def _style_dialog_actions(widget: tk.Misc) -> None:
         "hinzufügen", "exportieren", "importieren", "hochladen", "server neu starten",
     )
     danger_labels = ("löschen", "entfernen", "zertifikate ersetzen")
-    action_icons = {
-        "ok": "check2",
-        "speichern": "floppy",
-        "verbinden": "terminal",
-        "ausführen": "play-fill",
-        "starten": "play-fill",
-        "übernehmen": "check2",
-        "hinzufügen": "plus-lg",
-        "exportieren": "box-arrow-up",
-        "importieren": "box-arrow-in-down",
-        "hochladen": "cloud-arrow-up",
-        "server neu starten": "power",
-        "abbrechen": "x-lg",
-        "schließen": "x-lg",
-        "löschen": "trash",
-        "entfernen": "trash",
-        "zertifikate ersetzen": "shield-exclamation",
-    }
     for child in widget.children.values():
-        if isinstance(child, ttk.Button):
-            label = str(child.cget("text")).strip().lower()
-            if any(label.startswith(prefix) for prefix in danger_labels):
+        if isinstance(child, ttk.Button) and str(child.cget("style")) in {"", "TButton"}:
+            label = str(child.cget("text")).strip().casefold()
+            if label.startswith(danger_labels):
                 child.configure(style="Danger.TButton")
-            elif any(label.startswith(prefix) for prefix in primary_labels):
+            elif label.startswith(primary_labels):
                 child.configure(style="Accent.TButton")
-            for prefix, icon in action_icons.items():
-                if label.startswith(prefix):
-                    _decorate(child, icon=icon)
-                    break
-        _style_dialog_actions(child)
+        if not isinstance(child, tk.Toplevel):
+            _style_dialog_actions(child)
 
 
 def _style_dialog_surfaces(widget: tk.Misc, *, inside_panel: bool = False) -> None:

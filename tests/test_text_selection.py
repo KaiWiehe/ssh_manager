@@ -291,6 +291,8 @@ def test_header_title_stays_single_line_and_copies_dragged_letters(app):
     assert int(overlay.itemcget(controller.item, "width").split(".")[0]) == 0
     assert overlay.winfo_height() == title_font.metrics("linespace")
     assert overlay.winfo_width() == title_font.measure("SSH Manager")
+    overlay.focus_force()
+    app.update()
     overlay.event_generate("<Control-c>")
     assert app.clipboard_get() == "SSH "
 
@@ -308,6 +310,8 @@ def test_dns_results_copy_text_in_place(app):
     assert drag(app, tree, x=x+6, y=y+height//2, end=x+width-10) == "192.0.2.10"
     controller = app._display_text_selection
     assert controller.overlay.master is tree
+    controller.overlay.focus_force()
+    app.update()
     controller.overlay.event_generate("<Escape>")
     assert dialog.winfo_exists()
     assert controller.overlay is None
@@ -315,6 +319,8 @@ def test_dns_results_copy_text_in_place(app):
     tree.event_generate("<ButtonRelease-1>", x=x+6, y=y+height//2)
     app.update()
     assert controller.overlay.master is tree
+    controller.overlay.focus_force()
+    app.update()
     controller.overlay.event_generate("<Control-a>")
     controller.overlay.event_generate("<Control-c>")
     assert app.clipboard_get() == "192.0.2.10"

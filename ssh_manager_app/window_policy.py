@@ -66,7 +66,8 @@ class AnswerDialog(AppWindow):
         buttons.pack(fill="x", pady=(20, 0))
         self.buttons = {}
         for label, value in choices:
-            button = ttk.Button(buttons, text=label,
+            action_style = "Accent.TButton" if value in ("ok", "input") else "TButton"
+            button = ttk.Button(buttons, text=label, style=action_style,
                                 command=lambda answer=value: self.choose(answer))
             button.pack(side="left", padx=(0, 8))
             self.buttons[value] = button

@@ -372,7 +372,10 @@ def test_restart_input_leaves_main_search_and_copy_usable(app, monkeypatch):
                 return found
     label = find_warning(window)
     controller = app._display_text_selection
-    controller.open(label, controller.content(label, 5, 5), label.winfo_rootx()+5, label.winfo_rooty()+5)
+    from ssh_manager_app.text_selection import display_text
+    content = display_text(label, 5, 5)
+    assert content is not None
+    controller.open(label, content, label.winfo_rootx()+5, label.winfo_rooty()+5)
     controller.select_all()
     controller.overlay.focus_force()
     app.update()

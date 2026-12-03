@@ -200,7 +200,7 @@ class SettingsView(ttk.Frame):
         ttk.Label(header, text="Einstellungen", style="SettingsTitle.TLabel").grid(row=0, column=0, sticky="w")
         from .help import open_help
         ttk.Button(header, text="Was passiert hier?", command=lambda: open_help(self._app, "settings")).grid(row=0, column=1, sticky="e")
-        ttk.Label(header, text="Direkt im Hauptfenster, optimiert für Fullscreen.", style="SettingsSubtitle.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(header, text="Verbindungen, Darstellung und Bedienung anpassen.", style="SettingsSubtitle.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 0))
 
         scroll_wrap = ttk.Frame(content_wrap, style="SettingsContent.TFrame")
         scroll_wrap.grid(row=1, column=0, sticky="nsew")
@@ -244,8 +244,8 @@ class SettingsView(ttk.Frame):
         ]
         ttk.Label(nav, text="Bereiche", style="SettingsNavTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
         for idx, (key, label) in enumerate(sections, start=1):
-            btn = ttk.Button(nav, text=f"  {label}", command=lambda k=key: self._show_section(k), style="SettingsNav.TButton", width=22)
-            btn.grid(row=idx, column=0, sticky="ew", pady=4)
+            btn = ttk.Button(nav, text=label, command=lambda k=key: self._show_section(k), style="SettingsNav.TButton", width=22)
+            btn.grid(row=idx, column=0, sticky="ew", pady=2)
             self._nav_buttons[key] = btn
 
         self._section_frames["general"] = self._build_general_section()
@@ -283,24 +283,35 @@ class SettingsView(ttk.Frame):
     def _update_scroll_region(self) -> None:
         if not hasattr(self, "_content_canvas") or not hasattr(self, "_content_window"):
             return
-        canvas_width = max(1, self._content_canvas.winfo_width())
-        canvas_height = max(1, self._content_canvas.winfo_height())
-        content_width = max(1, self._content_host.winfo_reqwidth())
-        content_height = max(1, self._content_host.winfo_reqheight())
-        window_width = max(canvas_width, content_width)
-        window_height = max(canvas_height, content_height)
-        self._content_canvas.itemconfigure(self._content_window, width=window_width, height=window_height)
-        self._content_canvas.configure(scrollregion=(0, 0, window_width, window_height))
-        self._set_scrollbar_visibility(self._content_vscrollbar, content_height > canvas_height, row=0, column=1, sticky="ns")
-        self._set_scrollbar_visibility(self._content_hscrollbar, content_width > canvas_width, row=1, column=0, sticky="ew")
+        viewport = self._content_canvas.master
+        width, height = viewport.winfo_width(), viewport.winfo_height()
+        if width <= 1 or height <= 1:
+            return
+        content_width = self._content_host.winfo_reqwidth()
+        content_height = self._content_host.winfo_reqheight()
+        vwidth = self._content_vscrollbar.winfo_reqwidth()
+        hheight = self._content_hscrollbar.winfo_reqheight()
+        # Derive visibility from the full viewport, not a canvas that has
+        # already lost width/height to whichever scrollbar was mapped first.
+        horizontal = content_width > width
+        vertical = content_height > height - (hheight if horizontal else 0)
+        horizontal = horizontal or (vertical and content_width > width - vwidth)
+        window_width = max(content_width, width - (vwidth if vertical else 0))
+        window_height = max(content_height, height - (hheight if horizontal else 0))
+        extent = (window_width, window_height)
+        if extent != getattr(self, "_content_extent", None):
+            self._content_extent = extent
+            self._content_canvas.itemconfigure(self._content_window, width=window_width, height=window_height)
+            self._content_canvas.configure(scrollregion=(0, 0, window_width, window_height))
+        self._set_scrollbar_visibility(self._content_vscrollbar, vertical, row=0, column=1, sticky="ns")
+        self._set_scrollbar_visibility(self._content_hscrollbar, horizontal, row=1, column=0, sticky="ew")
 
     def _set_scrollbar_visibility(self, scrollbar: ttk.Scrollbar, visible: bool, *, row: int, column: int, sticky: str) -> None:
-        if visible:
-            if not scrollbar.winfo_ismapped():
-                scrollbar.grid(row=row, column=column, sticky=sticky)
-        else:
-            if scrollbar.winfo_ismapped():
-                scrollbar.grid_remove()
+        managed = scrollbar.winfo_manager() == "grid"
+        if visible and not managed:
+            scrollbar.grid(row=row, column=column, sticky=sticky)
+        elif not visible and managed:
+            scrollbar.grid_remove()
 
     def _bind_mousewheel(self, widget: tk.Widget) -> None:
         widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
@@ -415,7 +426,7 @@ class SettingsView(ttk.Frame):
         return frame
 
     def _build_appearance_section(self) -> ttk.Frame:
-        frame = self._build_section_frame("Design", "Wähle Theme und Akzentfarbe. Default bleibt die bisherige Optik.")
+        frame = self._build_section_frame("Design", "Wähle das Farbschema und die Akzentfarbe für alle Ansichten.")
         grid = ttk.Frame(frame, style="SettingsPanel.TFrame")
         grid.grid(row=2, column=0, sticky="nw")
         grid.columnconfigure(0, minsize=220)
@@ -880,13 +891,17 @@ class SettingsView(ttk.Frame):
         }
         for section_key, frame in self._section_frames.items():
             if section_key == key:
-                frame.tkraise()
+                frame.grid()
+            else:
+                frame.grid_remove()
         for section_key, button in self._nav_buttons.items():
-            prefix = "▸" if section_key == key else " "
             button.configure(
-                text=f"{prefix} {labels[section_key]}",
+                text=labels[section_key],
                 style="SettingsNavActive.TButton" if section_key == key else "SettingsNav.TButton",
             )
+        self._content_canvas.xview_moveto(0)
+        self._content_canvas.yview_moveto(0)
+        self.after_idle(self._update_scroll_region)
 
     def load_from_app(self) -> None:
         settings = self._app.settings

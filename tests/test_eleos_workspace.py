@@ -54,8 +54,8 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         app.update()
         assert appearance_accent(app.settings.appearance) == ELEOS_ACCENT
         assert tuple(map(str, app._session_area.panes())) == (str(app._tree),)
-        assert app._tree.winfo_width() > 1070
-        assert app._tree.winfo_height() > 470
+        assert app._tree.winfo_width() > app.winfo_width() * 0.9
+        assert app._tree.winfo_height() > app.winfo_height() * 0.55
         assert len(app._tree.get_selected_sessions()) == 0
         from ssh_manager_app.ui import layout_toolbar_buttons
 
@@ -159,6 +159,65 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert restart.target_table.rows[-1].winfo_ismapped()
         restart.canvas.yview_moveto(0)
         _screenshot(restart, "eleos-restart.png")
+        restart.destroy()
+        _verify_secondary_views(app)
         assert not errors, errors
     finally:
         app.destroy()
+
+def _verify_secondary_views(app):
+    from tkinter import ttk
+    from ssh_manager_app.actions_ui import show_main_view, show_settings_view
+    from ssh_manager_app.dialogs_dns import DnsLookupResultsDialog
+    from ssh_manager_app.dialogs_session_edit import SessionEditDialog
+    from ssh_manager_app.dns_lookup import DnsLookupResult
+    from ssh_manager_app.help import open_help
+    from ssh_manager_app.window_policy import AnswerDialog
+
+    style = ttk.Style(app)
+    assert style.layout("TButton")[0][0] == "AppButton.TButton"
+    assert style.layout("TEntry")[0][0] == "AppField.TEntry"
+    assert style.layout("TLabelframe")[0][0] == "App.Panel"
+    assert style.layout("Treeview")[0][0] == "Treeview.treearea"
+    assert style.layout("TNotebook.Tab")[0][0] == "App.Notebook.tab"
+    show_settings_view(app)
+    app.update()
+    settings = app._settings_view
+    for key, nav in settings._nav_buttons.items():
+        nav.invoke()
+        app.update()
+        assert [name for name, frame in settings._section_frames.items() if frame.winfo_ismapped()] == [key]
+        assert str(nav.cget("style")) == "SettingsNavActive.TButton"
+    settings._nav_buttons["appearance"].invoke()
+    _screenshot(app, "eleos-settings.png")
+    show_main_view(app)
+    app.update()
+
+    dialog = SessionEditDialog(app, ["Lab"], ssh_aliases=["example"], session=app._sessions[0])
+    app.update()
+    assert dialog.winfo_ismapped()
+    assert app.grab_current() is None
+    _screenshot(dialog, "eleos-connection.png")
+    dialog.destroy()
+
+    results = DnsLookupResultsDialog(app, [
+        DnsLookupResult("test.invalid", "forward", ["192.0.2.1"], "Fixture", "ok"),
+    ])
+    app.update()
+    assert len(results._tree.get_children()) == 1
+    _screenshot(results, "eleos-results.png")
+    results.destroy()
+
+    help_window = open_help(app, "settings")
+    app.update()
+    help_window.query.set("Massen-Neustart")
+    app.update()
+    assert help_window.topics.get_children()
+    _screenshot(help_window, "eleos-help.png")
+    help_window.close()
+    answer = AnswerDialog(app, "SSH Manager", "Änderungen übernehmen?", [("Ja", True), ("Nein", False)],
+                          default=False)
+    app.update()
+    assert answer.winfo_ismapped() and app.grab_current() is None
+    answer.buttons[False].invoke()
+    assert answer.result is False

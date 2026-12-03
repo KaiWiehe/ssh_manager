@@ -2693,7 +2693,7 @@ def test_settings_view_drag_column_order_reorders_and_triggers_preview():
     view._on_toolbar_changed.assert_called_once_with()
 
 
-def test_settings_view_show_section_raises_selected_frame_and_updates_nav_labels():
+def test_settings_view_show_section_maps_only_selected_frame_and_updates_nav_labels():
     view = SettingsView.__new__(SettingsView)
     general_frame = MagicMock()
     toolbar_frame = MagicMock()
@@ -2702,13 +2702,16 @@ def test_settings_view_show_section_raises_selected_frame_and_updates_nav_labels
     toolbar_button = MagicMock()
     view._nav_buttons = {"general": general_button, "toolbar": toolbar_button}
 
+    view._content_canvas = MagicMock()
+    view.after_idle = MagicMock()
     SettingsView._show_section(view, "toolbar")
 
     assert view._active_section == "toolbar"
-    toolbar_frame.tkraise.assert_called_once_with()
-    general_frame.tkraise.assert_not_called()
-    general_button.configure.assert_called_once_with(text="  Allgemein", style="SettingsNav.TButton")
-    toolbar_button.configure.assert_called_once_with(text="▸ Toolbar", style="SettingsNavActive.TButton")
+    toolbar_frame.grid.assert_called_once_with()
+    general_frame.grid_remove.assert_called_once_with()
+    view._content_canvas.yview_moveto.assert_called_once_with(0)
+    general_button.configure.assert_called_once_with(text="Allgemein", style="SettingsNav.TButton")
+    toolbar_button.configure.assert_called_once_with(text="Toolbar", style="SettingsNavActive.TButton")
 
 
 def test_ssh_config_inspect_dialog_build_uses_stdout_and_disables_text():
