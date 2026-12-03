@@ -1,0 +1,31 @@
+{
+  "productName": "SSH Manager UI-Prototyp",
+  "version": "0.1.0",
+  "identifier": "de.kaiwiehe.sshmanager.prototype",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "SSH Manager · UI-Prototyp",
+        "width": 1280,
+        "height": 850,
+        "minWidth": 720,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../assets/ssh-manager.ico"
+    ]
+  }
+}
