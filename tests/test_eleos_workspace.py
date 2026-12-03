@@ -22,7 +22,12 @@ def _screenshot(window, filename):
 
 def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
     import ssh_manager as entry
-    from ssh_manager_app import actions_ui, secret_scripts
+    from ssh_manager_app import actions_ui, secret_scripts, ui
+
+    # ttkbootstrap caches the Tcl interpreter globally. An earlier UI
+    # test may have already destroyed it; this app owns a fresh root.
+    if ui.BootstrapStyle is not None:
+        monkeypatch.setattr(ui.BootstrapStyle, "instance", None)
 
     sessions = [
         Session(f"eleos-{i}", f"Testserver {i:02}", ["Lab", "Web"], f"test{i}.invalid", "tester", source="app")
