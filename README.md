@@ -546,8 +546,8 @@ Direkt auflösbare SSH-Aliase werden als Host und Port übertragen. Ziele mit `P
 `ProxyCommand` oder einem abweichenden `HostKeyAlias` blockieren den Export mit einem
 Hinweis zum betroffenen Server. Die Datei enthält keine SSH-Schlüssel, Passwörter oder
 lokalen SSH-Einstellungen (z. B. Schlüsselpfade). Falls sudo ein Passwort verlangt,
-das Passwort auf dem zweiten Rechner neu eingeben. Die Umgebung je Server im
-importierten Plan auf dem zweiten Rechner neu zuordnen.
+das Passwort auf dem zweiten Rechner neu eingeben. Im importierten Plan die
+Vorlagenumgebung auf dem zweiten Rechner neu setzen.
 
 Im Editor **SSH-Zugang prüfen…** wählen, um die Anmeldung für jeden Vorlagenbenutzer
 vorab zu testen. Die Prüfung unterscheidet abgelehnte Anmeldung, fehlendes SSH-Vertrauen
@@ -569,9 +569,10 @@ Deployment-Prüfung einschalten. Für Standalone-WildFly den Pfad zu
 Management-IP samt Port angeben. Die Management-Schnittstelle muss direkt
 auf diesem SSH-Host erreichbar sein. **Deployment-Prüfung testen** prüft
 Zugriff und JVM-Zuordnung zur systemd-Prozessgruppe und listet die Deployments.
-Bei aktiven Deployment-Scannern zusätzlich die erwarteten Namen und alle
-Scan-Verzeichnisse eintragen. Pfade werden absolut oder relativ zum
-WildFly-Basisverzeichnis in der Serverkonfiguration unterstützt.
+Ohne aktiven Deployment-Scanner können die Soll-Liste und die Scan-Verzeichnisse
+leer bleiben. Bei aktivem Scanner die erwarteten Deployment-Namen und alle
+überwachten Verzeichnisse als absolute Linux-Pfade eintragen. Die App prüft
+diese gegen die WildFly-Konfiguration und liest dort auch Fehler- und Wartemarker.
 
 Vor dem Reboot prüft der Lauf den Zugriff und merkt sich die erwarteten
 Deployments. Nach bestätigtem Reboot und aktivem Dienst wartet er innerhalb
@@ -589,8 +590,12 @@ sudo-Passwörter werden in beiden Fällen mit Windows-DPAPI verschlüsselt.
 
 **Plan prüfen…** öffnet die vollständige Vorschau aus dem aktuellen Entwurf.
 Änderungen speicherst du bei Bedarf separat. Die Liste zeigt je Ziel Benutzer,
-SSH-Ziel, Ordner, konfigurierte Sollzustände und die im Editor gesetzte Umgebung
-**Live**, **Test** oder **Umgebung unbekannt**. Auch zuvor von der Suche
+SSH-Ziel, Ordner, konfigurierte Sollzustände und die wirksame Umgebung. Im Editor
+einmal **Umgebung der Vorlage** setzen. Server mit **Wie Vorlage** übernehmen
+sie, einzelne Server dürfen abweichen. **Für alle Server übernehmen** setzt auch
+bisherige Einzelzuordnungen im Entwurf auf **Wie Vorlage** zurück. Die Umgebung
+dient der Übersicht und dem Hinweis bei gemischten Live-/Test-Läufen. Sie ändert
+weder die SSH-Verbindung noch den Neustartablauf. Auch zuvor von der Suche
 verdeckte Häkchen gehen in die bestätigte Liste ein.
 
 Mit **Plan prüfen** per SSH Zielidentität, Boot-ID, konfigurierte Dienste,

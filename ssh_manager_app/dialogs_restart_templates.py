@@ -27,6 +27,10 @@ from .tree import SessionTree
 from .wildfly_deployments import wildfly_plan_text
 
 
+INHERIT_ENVIRONMENT = "Wie Vorlage"
+ENVIRONMENT_VALUES = {label: key for key, label in ENVIRONMENT_LABELS.items()}
+
+
 def modal(window, parent, title, width=820, height=520, *, blocking=True):
     """Legacy layout helper; every window is now independently usable."""
     window.title(title)
@@ -383,12 +387,13 @@ class RestartPreview(RestartAccessTable):
         rows = []
         environments = Counter()
         for index, ((session, user, checks), stored) in enumerate(zip(targets, template["targets"], strict=True)):
-            environment = ENVIRONMENT_LABELS[stored.get("environment", "")]
+            environment_key = stored.get("environment", template.get("environment", ""))
+            environment = ENVIRONMENT_LABELS[environment_key]
             environments[environment] += 1
             route = session.display_name if session.is_ssh_config_session else self.endpoint_text(session.hostname, session.port)
             self.routes[str(index)] = route
             folder = " / ".join(session.folder_path) or "Oberste Ebene"
-            prefix = environment if stored.get("environment") else "Unbekannt"
+            prefix = environment if environment_key else "Unbekannt"
             rows.append((f"{prefix} · {session.display_name}", route, user, "Noch nicht geprüft", folder))
             plan = ["Ordner: " + folder, f"{'SSH-Alias' if session.is_ssh_config_session else 'Verbindung'}: {route}"]
             if self.per_connection:
@@ -1032,6 +1037,15 @@ class RestartTemplatesDialog(AppWindow):
         ttk.Label(header, text="Vorlagenname").pack(side="left", padx=(0, 8))
         self.name = tk.StringVar(value=self.template["name"])
         ttk.Entry(header, textvariable=self.name, width=40).pack(side="left", fill="x", expand=True)
+        self.environment = tk.StringVar(self.editor, value=ENVIRONMENT_LABELS[self.template.get("environment", "")])
+        if not self.status_only:
+            environment_bar = ttk.Frame(self.editor)
+            environment_bar.pack(fill="x", pady=(0, 10))
+            ttk.Label(environment_bar, text="Umgebung der Vorlage").pack(side="left", padx=(0, 8))
+            ttk.Combobox(environment_bar, textvariable=self.environment, values=tuple(ENVIRONMENT_VALUES),
+                         width=21, state="readonly").pack(side="left")
+            ttk.Button(environment_bar, text="Für alle Server übernehmen",
+                       command=self.apply_template_environment).pack(side="left", padx=8)
         toolbar = ttk.Frame(self.editor)
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Label(toolbar, text="Quick-Access-User:").pack(side="left")
@@ -1144,9 +1158,10 @@ class RestartTemplatesDialog(AppWindow):
             row.server_name.pack(anchor="w")
             row.server_label = label
             ttk.Label(server, text=details, wraplength=220, style="Muted.TLabel" if session else "Error.TLabel").pack(anchor="w")
-            row.environment = tk.StringVar(server, value=ENVIRONMENT_LABELS[target.get("environment", "")])
+            row.environment = tk.StringVar(
+                server, value=ENVIRONMENT_LABELS[target["environment"]] if "environment" in target else INHERIT_ENVIRONMENT)
             if not self.status_only:
-                ttk.Combobox(server, textvariable=row.environment, values=tuple(ENVIRONMENT_LABELS.values()),
+                ttk.Combobox(server, textvariable=row.environment, values=(INHERIT_ENVIRONMENT, *ENVIRONMENT_VALUES),
                              width=20, state="readonly").pack(anchor="w", pady=(5, 0))
             user = tk.StringVar(value=target["user"])
             credentials = ttk.Frame(row)
@@ -1286,17 +1301,23 @@ class RestartTemplatesDialog(AppWindow):
             target["password_protected"] = self.collect_password(password)
         return item
 
+    def apply_template_environment(self):
+        for row in self.target_table.rows:
+            row.environment.set(INHERIT_ENVIRONMENT)
+        self.status.set(f"Alle Server verwenden die Vorlagenumgebung „{self.environment.get()}“.")
+
     def collect_settings(self):
         item = {"id": self.template["id"], "name": self.name.get().strip(),
                 "max_parallel": self.template["max_parallel"], "password_per_connection": self.password_per_connection.get()}
         item.update({field: self.template[field] for field in ("folder", "color") if field in self.template})
+        if environment := ENVIRONMENT_VALUES[self.environment.get()]:
+            item["environment"] = environment
         item["targets"] = []
         for target, (user, checks), row in zip(self.template["targets"], self.rows, self.target_table.rows, strict=True):
             entry = {field: target[field] for field in ("key", "label", "endpoint") if field in target}
             entry.update(user=user.get().strip(), checks=checks.values())
-            environment = next(key for key, label in ENVIRONMENT_LABELS.items() if label == row.environment.get())
-            if environment:
-                entry["environment"] = environment
+            if row.environment.get() != INHERIT_ENVIRONMENT:
+                entry["environment"] = ENVIRONMENT_VALUES[row.environment.get()]
             item["targets"].append(entry)
         item["mode"] = next(key for key, label in MODE_LABELS.items() if label == self.options["mode"].get())
         item["on_error"] = {"pausieren und nachfragen": "pause", "weitere stoppen": "stop", "weiterlaufen": "continue"}[self.options["on_error"].get()]

@@ -386,6 +386,37 @@ def check_restart_preview(app, preview):
     assert not preview.running
 
 
+def test_template_environment_is_inherited_and_bulk_apply_clears_overrides(app, monkeypatch):
+    from ssh_manager_app.dialogs_restart_templates import INHERIT_ENVIRONMENT
+
+    editor = RestartTemplatesDialog(app, app._app_sessions[:2])
+    editor.environment.set("Live")
+    editor.target_table.rows[1].environment.set("Test")
+    editor.rows[1][0].set("ops")
+    assert editor.save()
+    editor.load(editor.template)
+    assert editor.environment.get() == "Live"
+    assert [row.environment.get() for row in editor.target_table.rows] == [INHERIT_ENVIRONMENT, "Test"]
+    monkeypatch.setattr(editor, "pick", lambda: app._app_sessions[2:])
+    editor.add_targets()
+    assert editor.target_table.rows[2].environment.get() == INHERIT_ENVIRONMENT
+
+    def preview_servers():
+        template = validate_template(editor.collect(), runnable=True)
+        preview = RestartPreview(editor, template, resolve_targets(template, app._app_sessions))
+        try:
+            return [preview.tree.set(str(i), "Server") for i in range(3)]
+        finally:
+            preview.destroy()
+
+    assert [row.split(" · ")[0] for row in preview_servers()] == ["Live", "Test", "Live"]
+    editor.target_table.rows[0].environment.set("Umgebung unbekannt")
+    assert preview_servers()[0].startswith("Unbekannt · ")
+    editor.apply_template_environment()
+    assert all(row.startswith("Live · ") for row in preview_servers())
+    assert all("environment" not in entry for entry in editor.collect()["targets"])
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_preview_checks_unsaved_draft_without_persisting_and_invalidates_changed_targets(
         app, monkeypatch, successful_preflight, changed):

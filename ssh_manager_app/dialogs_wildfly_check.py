@@ -71,7 +71,10 @@ class WildFlyCheckDialog(AppWindow):
         self.save_button = ttk.Button(buttons, text="Übernehmen", command=self.save)
         self.save_button.pack(side="right")
         ttk.Button(buttons, text="Abbrechen", command=self.destroy).pack(side="right", padx=6)
-        self.show("Bei Scanner-Verzeichnissen auch die erwarteten Deployments angeben.")
+        self.show("Ohne aktiven Deployment-Scanner kannst du beide Listen leer lassen. "
+                  "Dann übernimmt die Vorprüfung die von WildFly gemeldeten aktiven Deployments. "
+                  "Bei aktivem Scanner gib alle überwachten Verzeichnisse als absolute Pfade an "
+                  "und trage die erwarteten Deployment-Namen ein.")
         self.update_controls()
         fit_window_to_parent(self, parent, 735, 590)
 
