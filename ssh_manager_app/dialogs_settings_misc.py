@@ -97,12 +97,12 @@ class SettingsView(ttk.Frame):
 
     THEME_LABELS = {
         "default": "Modern Light (Standard)",
-        "modern_light": "Modern Light (bisheriges Profil)",
+        "modern_light": "Eleos Light (hell)",
         "dark_neutral": "Dark Neutral",
         "midnight": "Midnight",
     }
     ACCENT_COLORS = [
-        ("Schieferblau · dezent", "#5b78a6", ""),
+        ("Standardakzent · je Design", "#5b78a6", ""),
         ("Nordblau · dezent", "#4f6f8f", ""),
         ("Rauchblau · dezent", "#4f8096", ""),
         ("Salbei · dezent", "#5f8a72", ""),

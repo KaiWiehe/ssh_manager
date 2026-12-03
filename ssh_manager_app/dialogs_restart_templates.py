@@ -176,24 +176,70 @@ class ServicePicker(AppWindow):
 
 
 class ServiceChecks(ttk.Frame):
-    """Service names come exclusively from the server browser."""
+    """Keep inactive editors compact and only construct service widgets on demand."""
+
     def __init__(self, parent, checks, on_browse, on_resize=None, *, on_wildfly):
         super().__init__(parent)
         self.fields = []
         self.wildfly = {}
+        self._pending_checks = deepcopy(checks)
+        self.expanded = False
         self.on_browse = on_browse
         self.on_wildfly = on_wildfly
         self.on_resize = on_resize
         self.columnconfigure(0, weight=1)
-        self.addrow = ttk.Button(self, text="Dienste auswählen…", command=on_browse)
+        self.summary = ttk.Button(self, width=39, command=self.toggle_editor)
+        self.summary.grid(row=0, column=0, sticky="w")
+        self.controls = ttk.Frame(self)
+        self.controls.columnconfigure(0, weight=1)
+        self.addrow = ttk.Button(self.controls, text="Weitere Dienste auswählen…", command=on_browse)
         self.addrow.grid(row=0, column=0, sticky="ew", pady=3)
-        self.empty_hint = ttk.Label(self, text="Keine Dienstprüfung konfiguriert", style="Muted.TLabel")
-        self.empty_hint.grid(row=1, column=0, sticky="w")
-        for check in checks:
-            self.add(check["unit"], check["expected"], check.get("wildfly"))
+        self._update_summary()
+
+    def _update_summary(self):
+        count = len(self._pending_checks) if self._pending_checks is not None else len(self.fields)
+        if self.expanded:
+            label = "Dienste einklappen"
+        elif not count:
+            label = "Dienste auswählen…"
+        else:
+            first = (self._pending_checks or self.values())[0]
+            unit = first["unit"] if len(first["unit"]) <= 28 else first["unit"][:27] + "…"
+            label = unit + (" · aktiv" if first["expected"] == "active" else " · inaktiv")
+            if count > 1:
+                label += f" +{count - 1}"
+        self.summary.configure(text=label)
+
+    def toggle_editor(self):
+        if not self.expanded and not (self._pending_checks or self.fields):
+            self.on_browse()
+            return
+        self._show_editor(not self.expanded)
+
+    def _show_editor(self, expanded):
+        if expanded == self.expanded:
+            return
+        if expanded and self._pending_checks is not None:
+            pending, self._pending_checks = self._pending_checks, None
+            for check in pending:
+                self._add(check["unit"], check["expected"], check.get("wildfly"))
+        self.expanded = expanded
+        if expanded:
+            self.controls.grid(row=1, column=0, sticky="ew")
+        else:
+            self.controls.grid_remove()
+        self._update_summary()
+        if self.on_resize:
+            self.on_resize()
 
     def add(self, name, expected="active", wildfly=None):
-        row = ttk.Frame(self)
+        self._show_editor(True)
+        self._add(name, expected, wildfly)
+        if self.on_resize:
+            self.on_resize()
+
+    def _add(self, name, expected="active", wildfly=None):
+        row = ttk.Frame(self.controls)
         row.grid(row=len(self.fields), column=0, sticky="ew", pady=2)
         row.columnconfigure(0, weight=1)
         unit, want = tk.StringVar(value=name), tk.StringVar(value="aktiv" if expected == "active" else "inaktiv")
@@ -210,9 +256,6 @@ class ServiceChecks(ttk.Frame):
         self.fields.append(field)
         self.set_wildfly(field, wildfly)
         self.addrow.grid_configure(row=len(self.fields))
-        self.empty_hint.grid_remove()
-        if self.on_resize:
-            self.on_resize()
 
     def remove(self, field):
         self.fields.remove(field)
@@ -222,8 +265,8 @@ class ServiceChecks(ttk.Frame):
             row.grid_configure(row=i)
         self.addrow.grid_configure(row=len(self.fields))
         if not self.fields:
-            self.empty_hint.grid()
-        if self.on_resize:
+            self._show_editor(False)
+        elif self.on_resize:
             self.on_resize()
 
     def update_wildfly_button(self, field):
@@ -241,6 +284,8 @@ class ServiceChecks(ttk.Frame):
         self.update_wildfly_button(field)
 
     def values(self):
+        if self._pending_checks is not None:
+            return deepcopy(self._pending_checks)
         values = []
         for row, unit, want in self.fields:
             check = service_check(unit.get(), "active" if want.get() == "aktiv" else "inactive")
@@ -253,7 +298,7 @@ class ServiceChecks(ttk.Frame):
 class RestartTargetTable:
     """Give each server its own canvas window so Tk can unmap offscreen rows."""
 
-    DIVIDER_SPACE = 11
+    DIVIDER_SPACE = 7
 
     def __init__(self, canvas):
         self.canvas = canvas
@@ -261,9 +306,9 @@ class RestartTargetTable:
         self.pending_layout = None
         self.scroll_top = None
         self.region = None
-        self.header = ttk.Frame(canvas)
-        for i, title in enumerate(("Server / aktuelles Ziel", "Benutzer", "Service / Sollzustand", "Serveraktionen")):
-            ttk.Label(self.header, text=title, style="Muted.TLabel", padding=(6, 8)).grid(row=0, column=i, sticky="w")
+        self.header = ttk.Frame(canvas, style="RestartTableHead.TFrame")
+        for i, title in enumerate(("Server / Ziel und Umgebung", "Benutzer", "Dienste / Sollzustand", "Aktionen")):
+            ttk.Label(self.header, text=title, style="RestartTableHead.TLabel", padding=(6, 7)).grid(row=0, column=i, sticky="w")
         self.add_window(self.header)
         canvas.bind("<Configure>", self.schedule_layout)
         canvas.bind("<<ThemeChanged>>", self.schedule_layout)
@@ -1070,7 +1115,7 @@ class RestartTemplatesDialog(AppWindow):
         if self.common_password._unreadable and not self.status_only:
             ttk.Label(self.editor, text="Gemeinsames Passwort nicht lesbar – neu eingeben oder Feld bearbeiten, um es zu leeren.",
                       style="Error.TLabel").pack(anchor="w")
-        ttk.Label(self.editor, text="Dienste per Klick auswählen · Sollzustand je Dienst wählen · Durchsuchen liest nur diesen Server",
+        ttk.Label(self.editor, text="Dienste je Server aufklappen oder auswählen. Der Sollzustand gilt pro Dienst.",
                   style="Muted.TLabel").pack(anchor="w", pady=(0, 6))
         scroll = ttk.Frame(self.editor)
         scroll.pack(fill="both", expand=True)
@@ -1155,14 +1200,14 @@ class RestartTemplatesDialog(AppWindow):
             server = ttk.Frame(row, padding=(6, 8))
             server.grid(row=0, column=0, sticky="nw")
             row.server_name = ttk.Label(server, text=f"{len(self.rows)+1}. {label}")
-            row.server_name.pack(anchor="w")
+            row.server_name.grid(row=0, column=0, sticky="w")
             row.server_label = label
-            ttk.Label(server, text=details, wraplength=220, style="Muted.TLabel" if session else "Error.TLabel").pack(anchor="w")
+            ttk.Label(server, text=details, wraplength=220, style="Muted.TLabel" if session else "Error.TLabel").grid(row=1, column=0, sticky="w")
             row.environment = tk.StringVar(
                 server, value=ENVIRONMENT_LABELS[target["environment"]] if "environment" in target else INHERIT_ENVIRONMENT)
             if not self.status_only:
                 ttk.Combobox(server, textvariable=row.environment, values=(INHERIT_ENVIRONMENT, *ENVIRONMENT_VALUES),
-                             width=20, state="readonly").pack(anchor="w", pady=(5, 0))
+                             width=18, state="readonly").grid(row=0, column=1, rowspan=2, sticky="w", padx=(12, 0))
             user = tk.StringVar(value=target["user"])
             credentials = ttk.Frame(row)
             credentials.grid(row=0, column=1, sticky="new", padx=6, pady=8)
@@ -1179,7 +1224,7 @@ class RestartTemplatesDialog(AppWindow):
                 password_frame.pack(fill="x", pady=(6, 0))
             checks = ServiceChecks(row, target["checks"],
                                    lambda row=row: self.browse(self.target_table.rows.index(row)),
-                                   self.target_table.schedule_layout,
+                                   lambda row=row: self._service_layout_changed(row),
                                    on_wildfly=lambda field, row=row: self.configure_wildfly(row, field))
             checks.grid(row=0, column=2, sticky="new", padx=6, pady=6)
             actions = ttk.Frame(row, padding=4)
@@ -1193,6 +1238,10 @@ class RestartTemplatesDialog(AppWindow):
             self.rows.append((user, checks))
             self.target_table.append(row)
             self._bind_scroll(row)
+
+    def _service_layout_changed(self, row):
+        self._bind_scroll(row)
+        self.target_table.schedule_layout()
 
     def update_execution_mode(self):
         mode = self.options["mode"].get()
@@ -1481,7 +1530,7 @@ class RestartTemplatesDialog(AppWindow):
             if not checks.winfo_exists() or user.get().strip() != requested_user:
                 messagebox.showwarning("Dienstauswahl verworfen", "Vorlage, Server oder Benutzer wurde während der Abfrage geändert. Bitte Dienste erneut auswählen.", parent=self)
                 return
-            existing = {unit.get() for _, unit, _ in checks.fields}
+            existing = {check["unit"] for check in checks.values()}
             for name in names:
                 if name not in existing:
                     checks.add(name)

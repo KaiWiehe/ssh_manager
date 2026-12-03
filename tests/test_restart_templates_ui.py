@@ -961,3 +961,30 @@ def test_service_picker_shows_safe_key_error(app, monkeypatch):
     assert shown == [SSH_AUTHENTICATION_HELP]
     assert picker.status.get() == SSH_AUTHENTICATION_HELP
     picker.destroy()
+
+
+def test_30_saved_service_editors_are_lazy_and_preserve_values(app):
+    app._app_sessions = [
+        Session(str(i), f"Test {i}", [], f"host{i}.invalid", "admin", source="app")
+        for i in range(30)
+    ]
+    template = new_template(app._app_sessions)
+    for target in template["targets"]:
+        target["checks"] = [{"unit": "nginx.service", "expected": "inactive"},
+                            {"unit": "docker.service", "expected": "active"}]
+    window = RestartTemplatesDialog(app, [])
+    window.load(template)
+    app.update()
+    edits = [checks for _, checks in window.rows]
+    assert all(not checks.fields and not checks.expanded for checks in edits)
+    assert all(checks.values() == template["targets"][0]["checks"] for checks in edits)
+    edits[5].summary.invoke()
+    app.update()
+    assert sum(bool(checks.fields) for checks in edits) == 1
+    edits[5].fields[0][2].set("aktiv")
+    edits[5].summary.invoke()
+    app.update()
+    assert not edits[5].expanded
+    assert edits[5].values()[0]["expected"] == "active"
+    assert edits[6].values()[0]["expected"] == "inactive"
+    window.destroy()

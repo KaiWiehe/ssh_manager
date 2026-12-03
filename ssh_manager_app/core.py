@@ -1331,7 +1331,7 @@ def _create_checkbox_images(
     check_color = check
 
     def make(checked: bool) -> tk.PhotoImage:
-        img = tk.PhotoImage(width=size, height=size)
+        img = tk.PhotoImage(master=root, width=size, height=size)
         # Alle Pixel mit Hintergrundfarbe füllen
         row_bg = "{" + " ".join([bg_color] * size) + "}"
         for y in range(size):

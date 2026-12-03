@@ -344,6 +344,8 @@ Beim Umbenennen oder Verschieben in einen vorhandenen Ordner muss das Zusammenf�
 
 ## Bedienung
 
+Die helle Hauptansicht orientiert sich an Eleos: Suche und Schnellaktionen stehen über dem großen Verbindungsbaum. Die Verbindungsdetails lassen sich bei Bedarf über **Ansicht** zuschalten. **Massen-Neustart…** öffnet die Vorlagen bzw. übernimmt die im Baum angehakten Server. In einer Vorlage sind die Diensteditoren zunächst eingeklappt und werden pro Server erst bei Bedarf aufgebaut. Terminal, CLI und die vorhandenen App-Daten bleiben unverändert.
+
 ### Integrierte Hilfe
 
 **F1**, **Hilfe → Hilfe öffnen** oder **„Hilfe öffnen“ in der Befehlspalette**

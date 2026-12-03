@@ -100,6 +100,7 @@ class SessionTree(ttk.Frame):
         self._sessions = sessions
         self._img_unchecked = img_unchecked
         self._img_checked = img_checked
+        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked)
         self._on_selection_changed = on_selection_changed
         self._on_quick_connect = on_quick_connect
         self._on_connect_sessions = on_connect_sessions
@@ -147,6 +148,8 @@ class SessionTree(ttk.Frame):
         self._suppress_next_click = False
         self._left_press_item_id: str | None = None
         self._left_press_was_folder = False
+        self._left_press_folder_checkbox = False
+        self._folder_check_images = {}
         self._hover_item_id: str | None = None
 
         # item_id → Session (nur für Session-Zeilen, nicht Ordner)
@@ -824,6 +827,7 @@ class SessionTree(ttk.Frame):
             self._item_to_session.clear()
             self._checked.clear()
             self._item_to_folder_key.clear()
+            self._folder_check_images.clear()
             self._item_to_status.clear()
             self._hover_item_id = None
 
@@ -841,6 +845,7 @@ class SessionTree(ttk.Frame):
                         folder_id = self._tv.insert(
                             parent_id, "end",
                             text=folder_label,
+                            image=self._img_unchecked,
                             open=was_open,
                             tags=(self.TAG_FOLDER,),
                         )
@@ -1106,9 +1111,12 @@ class SessionTree(ttk.Frame):
         item_id = self._tv.identify_row(event.y)
         self._left_press_item_id = item_id or None
         self._left_press_was_folder = bool(item_id and self.TAG_FOLDER in self._tv.item(item_id, "tags"))
+        self._left_press_folder_checkbox = (
+            self._left_press_was_folder and self._tv.identify_element(event.x, event.y).endswith("image")
+        )
 
     def _on_left_click(self, event: tk.Event) -> None:
-        """Checkbox togglen wenn Press und Release auf derselben Session-Zeile liegen."""
+        """Checkbox nur umschalten, wenn Press und Release zur selben Zeile gehören."""
         if self._suppress_next_click:
             self._suppress_next_click = False
             self._left_press_item_id = None
@@ -1117,9 +1125,16 @@ class SessionTree(ttk.Frame):
         item_id = self._tv.identify_row(event.y)
         press_item_id = self._left_press_item_id
         press_was_folder = self._left_press_was_folder
+        folder_checkbox = self._left_press_folder_checkbox
         self._left_press_item_id = None
         self._left_press_was_folder = False
-        if not item_id or press_was_folder or item_id != press_item_id:
+        self._left_press_folder_checkbox = False
+        if not item_id or item_id != press_item_id:
+            return
+        if press_was_folder:
+            if folder_checkbox and self._tv.identify_element(event.x, event.y).endswith("image"):
+                self._focus_item(item_id)
+                self._on_key_space(event)
             return
         self._focus_item(item_id)
         if self.TAG_SESSION not in self._tv.item(item_id, "tags"):
@@ -1165,7 +1180,39 @@ class SessionTree(ttk.Frame):
             for iid, checked in self._checked.items()
             if checked and iid in self._item_to_session
         } | set(self.__dict__.get("_hidden_selected", {})))
+        self._refresh_folder_checks()
         self._on_selection_changed(count)
+
+    @staticmethod
+    def _partial_checkbox(unchecked, checked):
+        if unchecked.width() < 12 or unchecked.height() < 9 or checked.width() < 7 or checked.height() < 13:
+            return unchecked
+        mixed = unchecked.copy()
+        mark = checked.get(6, 12)
+        color = "#%02x%02x%02x" % mark if isinstance(mark, tuple) else mark
+        mixed.put(color, to=(4, 7, 12, 9))
+        return mixed
+
+    def _refresh_folder_checks(self):
+        cache = self.__dict__.get("_folder_check_images")
+        if cache is None:
+            return
+        totals = {}
+        for folder in reversed(self._item_to_folder_key):
+            count = selected = 0
+            for child in self._tv.get_children(folder):
+                if child in self._item_to_session:
+                    count += 1
+                    selected += int(self._checked.get(child, False))
+                elif child in totals:
+                    total, checked = totals[child]
+                    count += total
+                    selected += checked
+            totals[folder] = count, selected
+            image = self._img_checked if count and selected == count else self._img_mixed if selected else self._img_unchecked
+            if cache.get(folder) != str(image):
+                self._tv.item(folder, image=image)
+                cache[folder] = str(image)
 
     def get_selected_sessions(self) -> list[Session]:
         """Gibt alle ausgewählten (gecheckte) Sessions zurück – dedupliziert nach session.key."""
@@ -1227,21 +1274,13 @@ class SessionTree(ttk.Frame):
 
     def _set_folder_checked(self, folder_item_id: str, state: bool) -> None:
         """Alle Session-Zeilen unter einem Ordner an-/abhaken (rekursiv)."""
-        self._set_folder_checked_inner(folder_item_id, state)
+        keys = {self._item_to_session[item].key for item in self._folder_session_item_ids(folder_item_id)}
+        for iid, session in self._item_to_session.items():
+            if session.key in keys and self._checked.get(iid, False) != state:
+                self._checked[iid] = state
+                self._tv.item(iid, image=self._img_checked if state else self._img_unchecked)
         self._notify_count()
         self._notify_ui_state_changed()
-
-    def _set_folder_checked_inner(self, folder_item_id: str, state: bool) -> None:
-        """Rekursiver Kern ohne Notification – nur von _set_folder_checked aufrufen."""
-        for child_id in self._tv.get_children(folder_item_id):
-            if child_id in self._item_to_session:
-                self._checked[child_id] = state
-                self._tv.item(
-                    child_id,
-                    image=self._img_checked if state else self._img_unchecked,
-                )
-            elif child_id in self._item_to_folder_key:
-                self._set_folder_checked_inner(child_id, state)
 
     def _on_right_click(self, event: tk.Event) -> None:
         """Kontextmenü je nach Zeilentyp anzeigen."""
@@ -1864,9 +1903,11 @@ class SessionTree(ttk.Frame):
         """Aktualisiert die Checkbox-Icons, z.B. nach Theme-Wechsel."""
         self._img_unchecked = img_unchecked
         self._img_checked = img_checked
+        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked)
         for item_id in self._item_to_session:
             state = self._checked.get(item_id, False)
             self._tv.item(item_id, image=self._img_checked if state else self._img_unchecked)
+        self._refresh_folder_checks()
 
     def refresh(self, sessions: list[Session]) -> None:
         """Baut den Baum mit neuen Sessions neu auf, behält Ordner-Status und Checkboxen."""

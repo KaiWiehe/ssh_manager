@@ -20,16 +20,16 @@ class ThemePalette:
 
 THEME_PALETTES: dict[str, ThemePalette] = {
     "modern_light": ThemePalette(
-        bg="#f5f7fa",
+        bg="#f8f9f5",
         surface="#ffffff",
-        surface_alt="#f8fafc",
-        nav="#eef2f6",
-        border="#d8dee8",
-        text="#172033",
-        muted="#687386",
-        selected="#e8f1ff",
-        button_active="#edf3fb",
-        toast_bg="#172033",
+        surface_alt="#eff3f6",
+        nav="#eef3ef",
+        border="#cfd9e0",
+        text="#182532",
+        muted="#586872",
+        selected="#e0eee8",
+        button_active="#edf4f0",
+        toast_bg="#182532",
         toast_text="#ffffff",
     ),
     "dark_neutral": ThemePalette(
@@ -66,6 +66,19 @@ def palette_for_theme(theme: str) -> ThemePalette:
     if theme in {"default", "modern_light"}:
         return THEME_PALETTES["modern_light"]
     return THEME_PALETTES.get(theme, THEME_PALETTES["modern_light"])
+
+
+ELEOS_ACCENT = "#1b7957"
+LEGACY_DEFAULT_ACCENT = "#5b78a6"
+
+
+def appearance_accent(appearance) -> str:
+    """Use Eleos green for the former default, without overwriting settings."""
+    accent = getattr(appearance, "accent_color", LEGACY_DEFAULT_ACCENT)
+    theme = getattr(appearance, "theme", "default")
+    if theme in {"default", "modern_light"} and accent == LEGACY_DEFAULT_ACCENT:
+        return ELEOS_ACCENT
+    return accent
 
 
 def bootstrap_theme_for(theme: str) -> str:

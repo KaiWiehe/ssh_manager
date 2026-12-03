@@ -14,7 +14,7 @@ except ModuleNotFoundError:
 from .dialogs_settings_misc import SettingsView
 from .core import _create_checkbox_images
 from .shortcuts import ShortcutAction, ShortcutManager
-from .themes import ThemePalette, bootstrap_theme_for, palette_for_theme
+from .themes import ThemePalette, appearance_accent, bootstrap_theme_for, palette_for_theme
 from .tree import SessionTree
 from .version import APP_NAME, APP_VERSION
 
@@ -69,10 +69,10 @@ def toolbar_direct_capacity(width: int) -> int:
     if width < 700:
         return 2
     if width < 900:
-        return 4
+        return 3
     if width < 1120:
-        return 6
-    return len(TOOLBAR_BUTTON_ORDER)
+        return 4
+    return 5
 
 
 def layout_toolbar_buttons(app) -> None:
@@ -88,8 +88,12 @@ def layout_toolbar_buttons(app) -> None:
     except KeyError:
         width = 900
     capacity = toolbar_direct_capacity(width)
-    direct = enabled[:capacity]
-    overflow = enabled[capacity:]
+    # Keep common tree actions near search. Explicitly pinned actions come next;
+    # destructive or specialist tools remain accessible, not always visible.
+    priority = ("show_expand_all", "show_collapse_all", "show_reload",
+                *app.settings.toolbar.extra_actions, "show_select_all", "show_deselect_all")
+    direct = list(dict.fromkeys(key for key in priority if key in enabled))[:capacity]
+    overflow = [key for key in dict.fromkeys(enabled) if key not in direct]
 
     for button in app._toolbar_buttons.values():
         button.grid_forget()
@@ -516,7 +520,7 @@ def collapse_all_callback(app) -> None:
 def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style = ttk.Style(app)
     appearance = getattr(getattr(app, "settings", None), "appearance", None)
-    accent = getattr(appearance, "accent_color", "#5b78a6")
+    accent = appearance_accent(appearance)
     bg = palette.bg
     surface = palette.surface
     surface_alt = palette.surface_alt
@@ -574,7 +578,10 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style.configure("Header.TFrame", background=surface)
     style.configure("HeaderBrand.TFrame", background=surface)
     style.configure("HeaderMark.TLabel", background=surface, foreground=accent, font=("Cascadia Mono", ui_font[1] + 4, "bold"), padding=(0, 6))
-    style.configure("HeaderTitle.TLabel", background=surface, foreground=text, font=(ui_font[0], ui_font[1] + 7, "bold"))
+    style.configure("HeaderTitle.TLabel", background=surface, foreground=text, font=(ui_font[0], ui_font[1] + 3, "bold"))
+    style.configure("WorkspaceTitle.TLabel", background=bg, foreground=text, font=(ui_font[0], ui_font[1] + 9, "bold"))
+    style.configure("RestartTableHead.TFrame", background=surface_alt)
+    style.configure("RestartTableHead.TLabel", background=surface_alt, foreground=text, font=(ui_font[0], ui_font[1], "bold"))
     style.configure("HeaderVersion.TLabel", background=surface_alt, foreground=muted, font=(ui_font[0], max(8, ui_font[1] - 1), "bold"), padding=(7, 3))
     style.configure("HeaderSubtitle.TLabel", background=surface, foreground=muted)
     style.configure("CommandBar.TFrame", background=surface_alt)
@@ -623,7 +630,8 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style.map("TMenubutton", background=[("active", button_active), ("pressed", selected)], bordercolor=[("focus", accent), ("active", accent)])
     style.configure("Treeview", background=surface, fieldbackground=surface, foreground=text, rowheight=tree_row_height, font=tree_font, bordercolor=border, lightcolor=border, darkcolor=border)
     style.configure("Treeview.Heading", background=surface_alt, foreground=text, relief="flat", bordercolor=border, padding=(8, 7), font=(tree_font[0], tree_font[1], "bold"))
-    style.map("Treeview", background=[("selected", accent)], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", accent if dark_mode else selected)],
+              foreground=[("selected", "#ffffff" if dark_mode else text)])
     style.configure("Vertical.TScrollbar", background=surface_alt, troughcolor=bg, bordercolor=border, arrowcolor=muted)
     style.configure("Horizontal.TScrollbar", background=surface_alt, troughcolor=bg, bordercolor=border, arrowcolor=muted)
     style.configure("Toast.TFrame", background=palette.toast_bg, relief="flat")
@@ -813,7 +821,7 @@ def _install_toplevel_theme_hook(app: tk.Tk) -> None:
         dialog = event.widget
         appearance = getattr(getattr(app, "settings", None), "appearance", None)
         theme = getattr(appearance, "theme", "default")
-        accent = getattr(appearance, "accent_color", "#5b78a6")
+        accent = appearance_accent(appearance)
         palette = palette_for_theme(theme)
         _safe_widget_configure(dialog, background=palette.bg)
         try:
@@ -859,7 +867,7 @@ def refresh_checkbox_images(app) -> None:
     """Rebuild tree checkbox icons from the active theme palette."""
     appearance = getattr(getattr(app, "settings", None), "appearance", None)
     theme = getattr(appearance, "theme", "default")
-    accent = getattr(appearance, "accent_color", "#5b78a6")
+    accent = appearance_accent(appearance)
     palette = palette_for_theme(theme)
     background = palette.surface
     border = palette.border
@@ -1001,6 +1009,8 @@ def build_main_ui(self) -> None:
     view_menu.add_command(label="Ausklappen", command=lambda: expand_all_callback(self))
     view_menu.add_command(label="Einklappen", command=lambda: collapse_all_callback(self))
     view_menu.add_separator()
+    from .details import SessionDetailsPanel, toggle_session_details
+    view_menu.add_command(label="Verbindungsdetails ein-/ausblenden", command=lambda: toggle_session_details(self))
     view_menu.add_command(label="Farben zurücksetzen", command=lambda: reset_session_colors_callback(self))
     view_menu.add_command(label="Ansicht auf Startzustand zurücksetzen", command=lambda: reset_view_state_callback(self))
     menubar.add_cascade(label="Ansicht", menu=view_menu)
@@ -1032,7 +1042,7 @@ def build_main_ui(self) -> None:
     self._main_frame.columnconfigure(0, weight=1)
     self._main_frame.rowconfigure(3, weight=1)
 
-    header = ttk.Frame(self._main_frame, style="Header.TFrame", padding=(18, 13))
+    header = ttk.Frame(self._main_frame, style="Header.TFrame", padding=(18, 7))
     header.grid(row=0, column=0, sticky="ew")
     header.columnconfigure(0, weight=1)
     brand_wrap = ttk.Frame(header, style="HeaderBrand.TFrame")
@@ -1048,12 +1058,6 @@ def build_main_ui(self) -> None:
         padx=(8, 0),
         pady=(0, 2),
     )
-    ttk.Label(
-        title_wrap,
-        text="Verbindungen zentral finden, verwalten und öffnen",
-        style="HeaderSubtitle.TLabel",
-    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(1, 0))
-
     self._toolbar_buttons["show_add_connection"] = ttk.Button(
         header,
         text="Neue Verbindung",
@@ -1064,8 +1068,13 @@ def build_main_ui(self) -> None:
     settings_button.grid(row=0, column=2, padx=(8, 0))
     _decorate(settings_button, icon="gear")
 
-    command_bar = ttk.Frame(self._main_frame, style="CommandBar.TFrame", padding=(18, 10))
-    command_bar.grid(row=1, column=0, sticky="ew")
+    ttk.Label(self._main_frame, text="Verbindungen", style="WorkspaceTitle.TLabel").grid(
+        row=1, column=0, sticky="w", padx=18, pady=(13, 7))
+    controls = ttk.Frame(self._main_frame, style="TreeSurface.TFrame")
+    controls.grid(row=2, column=0, sticky="ew", padx=18)
+    controls.columnconfigure(0, weight=1)
+    command_bar = ttk.Frame(controls, style="TreeSurface.TFrame", padding=(8, 6))
+    command_bar.grid(row=0, column=0, sticky="ew")
     command_bar.columnconfigure(0, weight=1)
     search_wrap = ttk.Frame(command_bar, style="SearchBar.TFrame", padding=(8, 3))
     search_wrap.grid(row=0, column=0, sticky="ew", padx=(0, 10))
@@ -1088,8 +1097,16 @@ def build_main_ui(self) -> None:
     self._connect_btn.grid(row=0, column=1)
     _decorate(self._connect_btn, icon="terminal")
 
-    quick_bar = ttk.Frame(self._main_frame, style="QuickBar.TFrame", padding=(18, 8, 12, 2))
-    quick_bar.grid(row=2, column=0, sticky="ew")
+    from .actions_restart_templates import open_restart_templates
+    self._mass_restart_button = ttk.Button(
+        command_bar, text="Massen-Neustart…", style="Quick.TButton",
+        command=lambda: open_restart_templates(self, self._tree.get_selected_sessions()),
+    )
+    self._mass_restart_button.grid(row=0, column=2, padx=(6, 0))
+    _decorate(self._mass_restart_button, icon="power")
+
+    quick_bar = ttk.Frame(controls, style="TreeSurface.TFrame", padding=(8, 0, 8, 6))
+    quick_bar.grid(row=1, column=0, sticky="ew")
     self._quick_bar = quick_bar
     self._toolbar_specs = {
         "show_select_all": ("Alle auswählen", lambda: select_all_callback(self)),
@@ -1139,7 +1156,7 @@ def build_main_ui(self) -> None:
     refresh_checkbox_images(self)
 
     self._session_area = ttk.PanedWindow(self._main_frame, orient="horizontal")
-    self._session_area.grid(row=3, column=0, sticky="nsew", padx=18, pady=(8, 0))
+    self._session_area.grid(row=3, column=0, sticky="nsew", padx=18, pady=(0, 0))
     from .actions_sessions import copy_external_session
     self._tree = SessionTree(
         self._session_area,
@@ -1199,27 +1216,34 @@ def build_main_ui(self) -> None:
     self._undo_stack = []
     self._undo_depth = 0
     self._local_undo_enabled = True
-    from .details import SessionDetailsPanel, toggle_session_details
     self._details_panel = SessionDetailsPanel(self._session_area, self)
-    self._tree._tv.bind("<<TreeviewSelect>>", self._details_panel.refresh, add="+")
-    self._tree._tv.bind("<FocusIn>", self._details_panel.refresh, add="+")
+    def refresh_visible_details(event):
+        if self._details_panel.winfo_ismapped():
+            self._details_panel.refresh(event)
 
-    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(18, 6))
-    status_bar.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+    self._tree._tv.bind("<<TreeviewSelect>>", refresh_visible_details, add="+")
+    self._tree._tv.bind("<FocusIn>", refresh_visible_details, add="+")
+
+    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(8, 4))
+    status_bar.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 8))
     status_bar.columnconfigure(0, weight=1)
     self._selection_status_var = tk.StringVar(value="Keine Verbindung ausgewählt")
     ttk.Label(status_bar, textvariable=self._selection_status_var, style="StatusBar.TLabel", wraplength=460).grid(row=0, column=0, sticky="w")
     from .dialogs_selection import review_selection
     self._selection_review_button = ttk.Button(status_bar, text="Auswahl prüfen (0)", command=lambda: review_selection(self))
-    self._selection_review_button.grid(row=1, column=0, sticky="w", pady=(5, 0))
-    ttk.Button(status_bar, text="Auswahl leeren", command=lambda: self._tree.set_all_checked(False)).grid(row=1, column=1, sticky="e", pady=(5, 0))
-    ttk.Button(status_bar, text="Details ein-/ausblenden", command=lambda: toggle_session_details(self)).grid(row=1, column=2, sticky="e", padx=(8, 0))
+    self._selection_review_button.configure(style="Quick.TButton")
+    self._selection_review_button.grid(row=0, column=1, sticky="e", padx=(6, 0))
+    ttk.Button(status_bar, text="Auswahl leeren", style="Quick.TButton",
+               command=lambda: self._tree.set_all_checked(False)).grid(row=0, column=2, sticky="e", padx=(6, 0))
+
     from .session_filters import SessionFiltersDialog, apply_session_filters
     self._filter_summary = tk.StringVar(value="Keine Zusatzfilter")
-    ttk.Label(status_bar, textvariable=self._filter_summary, style="StatusBar.TLabel", wraplength=500).grid(row=2, column=0, sticky="w", pady=(5, 0))
-    ttk.Button(status_bar, text="Filter / Ansichten…", command=lambda: SessionFiltersDialog(self)).grid(row=2, column=1, sticky="e", pady=(5, 0))
-    ttk.Button(status_bar, text="Filter löschen", command=lambda: apply_session_filters(self, {}, "")).grid(row=2, column=2, sticky="e", padx=(8, 0))
-    ttk.Label(status_bar, text="Enter: diese Zeile  ·  Ctrl+Enter: Häkchen-Auswahl", style="StatusBar.TLabel").grid(row=0, column=1, sticky="e")
+    ttk.Label(status_bar, textvariable=self._filter_summary, style="StatusBar.TLabel", wraplength=500).grid(row=1, column=0, sticky="w", pady=(4, 0))
+    ttk.Button(status_bar, text="Filter / Ansichten…", style="Quick.TButton",
+               command=lambda: SessionFiltersDialog(self)).grid(row=1, column=1, sticky="e", pady=(4, 0))
+    ttk.Button(status_bar, text="Filter löschen", style="Quick.TButton",
+               command=lambda: apply_session_filters(self, {}, "")).grid(row=1, column=2, sticky="e", padx=(6, 0), pady=(4, 0))
+
 
     self._search_history_after_id = None
     self._search_var.trace_add("write", lambda *_: on_search_changed_callback(self))

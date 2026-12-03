@@ -2498,28 +2498,31 @@ def test_layout_toolbar_buttons_places_only_enabled_buttons_in_order():
     app.settings.toolbar.show_restart_servers = True
 
     app._toolbar_buttons = {key: MagicMock() for key in TOOLBAR_BUTTON_ORDER}
+    app._toolbar_specs = {key: (key, MagicMock()) for key in TOOLBAR_BUTTON_ORDER}
+    app._toolbar_overflow_btn = MagicMock()
+    app._toolbar_overflow_menu = MagicMock()
 
     layout_toolbar_buttons(app)
 
     for button in app._toolbar_buttons.values():
         button.grid_forget.assert_called_once()
 
-    assert app._toolbar_buttons["show_select_all"].grid.call_args.kwargs == {"row": 0, "column": 0, "padx": (0, 16)}
-    app._toolbar_buttons["show_deselect_all"].grid.assert_not_called()
-    assert app._toolbar_buttons["show_expand_all"].grid.call_args.kwargs == {"row": 0, "column": 1, "padx": (0, 6)}
-    app._toolbar_buttons["show_collapse_all"].grid.assert_not_called()
-    assert app._toolbar_buttons["show_add_connection"].grid.call_args.kwargs == {"row": 0, "column": 1, "padx": (8, 0)}
-    assert app._toolbar_buttons["show_reload"].grid.call_args.kwargs == {"row": 0, "column": 2, "padx": (0, 16)}
-    app._toolbar_buttons["show_open_tunnel"].grid.assert_not_called()
-    assert app._toolbar_buttons["show_check_hosts"].grid.call_args.kwargs == {"row": 0, "column": 3, "padx": (0, 6)}
-    assert app._toolbar_buttons["show_restart_servers"].grid.call_args.kwargs == {"row": 0, "column": 4, "padx": (0, 6)}
+    assert app._toolbar_buttons["show_expand_all"].grid.call_args.kwargs["column"] == 0
+    assert app._toolbar_buttons["show_reload"].grid.call_args.kwargs["column"] == 1
+    assert app._toolbar_buttons["show_select_all"].grid.call_args.kwargs["column"] == 2
+    assert app._toolbar_buttons["show_add_connection"].grid.call_args.kwargs["column"] == 1
+    for key in ("show_deselect_all", "show_collapse_all", "show_open_tunnel",
+                "show_check_hosts", "show_restart_servers"):
+        app._toolbar_buttons[key].grid.assert_not_called()
+    assert [call.kwargs["label"] for call in app._toolbar_overflow_menu.add_command.call_args_list] == [
+        "show_check_hosts", "show_restart_servers"]
 
 
 def test_toolbar_capacity_moves_actions_to_overflow_at_small_widths():
     assert toolbar_direct_capacity(600) == 2
-    assert toolbar_direct_capacity(750) == 4
-    assert toolbar_direct_capacity(1000) == 6
-    assert toolbar_direct_capacity(1400) == len(TOOLBAR_BUTTON_ORDER)
+    assert toolbar_direct_capacity(750) == 3
+    assert toolbar_direct_capacity(1000) == 4
+    assert toolbar_direct_capacity(1400) == 5
 
 
 def test_persisted_default_and_modern_light_use_same_new_design():
