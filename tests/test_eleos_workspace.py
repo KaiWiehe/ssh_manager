@@ -1,5 +1,6 @@
 """Exercise the actual desktop UI without opening an SSH connection."""
 
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 import os
@@ -51,11 +52,37 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert app._tree.winfo_width() > 1070
         assert app._tree.winfo_height() > 470
         assert len(app._tree.get_selected_sessions()) == 0
+        search_wrap = app._search_entry.master
+        controls = search_wrap.master.master
+        assert controls.grid_info()["row"] == 1
+        assert app._session_area.grid_info()["row"] == 2
+        placeholder = next(widget for widget in search_wrap.winfo_children()
+                           if widget.winfo_class() == "TLabel" and widget.cget("text"))
+        assert app._search_entry.get() == ""
+        assert placeholder.winfo_ismapped()
+        _screenshot(app, "eleos-desktop-idle.png")
+        app._search_entry.focus_force()
+        app.update()
+        assert not placeholder.winfo_ismapped()
+        assert search_wrap.cget("style") == "FocusedSearchBar.TFrame"
+        app._search_entry.insert(0, "test30.invalid")
+        app.update()
+        assert [session.hostname for session in app._tree._item_to_session.values()] == ["test30.invalid"]
+        app._search_entry.delete(0, "end")
+        app.update()
+        assert len(app._tree._item_to_session) == 30
         app._tree.expand_all()
         app.update()
         tree = app._tree._tv
         folder = tree.get_children()[0]
         x, y, width, height = tree.bbox(folder, "#0")
+        center = y + height // 2
+        arrow_x = next(pos for pos in range(x, x + width) if tree.identify_element(pos, center).endswith("indicator"))
+        for expected_open in (False, True):
+            tree.event_generate("<ButtonPress-1>", x=arrow_x, y=center)
+            tree.event_generate("<ButtonRelease-1>", x=arrow_x, y=center)
+            app.update()
+            assert bool(tree.item(folder, "open")) == expected_open
         y += height // 2
         checkbox_x = next(pos for pos in range(x, x + width) if tree.identify_element(pos, y).endswith("image"))
         tree.event_generate("<ButtonPress-1>", x=checkbox_x, y=y)
@@ -73,6 +100,12 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert len(app._tree.get_selected_sessions()) == 30
         app._tree.expand_all()
         _screenshot(app, "eleos-desktop.png")
+        light = app.settings.appearance
+        for theme in ("dark_neutral", "midnight", "default"):
+            actions_ui.preview_appearance(app, replace(light, theme=theme))
+            app.update()
+            assert len(app._tree.get_selected_sessions()) == 30
+            assert app._search_history_btn.cget("image")
         app._mass_restart_button.invoke()
         app.update()
         restart = next(widget for widget in app.winfo_children() if getattr(widget, "title", lambda: "")() == "Massen-Neustarts")

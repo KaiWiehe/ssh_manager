@@ -12,11 +12,11 @@ except ModuleNotFoundError:
     apply_icon = None
 
 from .dialogs_settings_misc import SettingsView
-from .core import _create_checkbox_images
 from .shortcuts import ShortcutAction, ShortcutManager
 from .themes import ThemePalette, appearance_accent, bootstrap_theme_for, palette_for_theme
 from .tree import SessionTree
 from .version import APP_NAME, APP_VERSION
+from .workspace_style import install_workspace_styles, workspace_checkboxes, workspace_icon
 
 
 TOOLBAR_BUTTON_ORDER = [
@@ -47,10 +47,6 @@ _TOOLBAR_GROUP = {
     "show_check_hosts": "server",
     "show_restart_servers": "server",
 }
-
-# Keep a small, non-collapsing gap between menu labels and ttk's arrow indicator.
-_MENU_ARROW_GAP = "\N{NO-BREAK SPACE}"
-
 
 def _blend_hex(foreground: str, background: str, amount: float) -> str:
     """Blend a hex color into a surface for calm hover/focus treatments."""
@@ -579,20 +575,13 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style.configure("HeaderBrand.TFrame", background=surface)
     style.configure("HeaderMark.TLabel", background=surface, foreground=accent, font=("Cascadia Mono", ui_font[1] + 4, "bold"), padding=(0, 6))
     style.configure("HeaderTitle.TLabel", background=surface, foreground=text, font=(ui_font[0], ui_font[1] + 3, "bold"))
-    style.configure("WorkspaceTitle.TLabel", background=bg, foreground=text, font=(ui_font[0], ui_font[1] + 9, "bold"))
     style.configure("RestartTableHead.TFrame", background=surface_alt)
     style.configure("RestartTableHead.TLabel", background=surface_alt, foreground=text, font=(ui_font[0], ui_font[1], "bold"))
     style.configure("HeaderVersion.TLabel", background=surface_alt, foreground=muted, font=(ui_font[0], max(8, ui_font[1] - 1), "bold"), padding=(7, 3))
     style.configure("HeaderSubtitle.TLabel", background=surface, foreground=muted)
     style.configure("CommandBar.TFrame", background=surface_alt)
     style.configure("CommandBar.TLabel", background=surface_alt, foreground=muted)
-    style.configure("SearchBar.TFrame", background=surface, bordercolor=border, lightcolor=border, darkcolor=border, relief="solid")
-    style.configure("SearchIcon.TLabel", background=surface, foreground=muted, font=(ui_font[0], ui_font[1] + 2))
-    style.configure("SearchEntry.TEntry", fieldbackground=surface, foreground=text, borderwidth=0, relief="flat", insertcolor=text)
     style.configure("QuickBar.TFrame", background=bg)
-    style.configure("Quick.TButton", padding=(9, 6), background=surface, foreground=text, bordercolor=border)
-    style.map("Quick.TButton", background=[("active", button_active), ("pressed", selected)], bordercolor=[("focus", accent), ("active", accent)])
-    style.configure("TreeSurface.TFrame", background=surface)
     style.configure("TreeHover.TFrame", background=accent_hover)
     style.configure("StatusBar.TFrame", background=surface_alt)
     style.configure("StatusBar.TLabel", background=surface_alt, foreground=muted)
@@ -611,8 +600,6 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style.map("DialogPanel.TRadiobutton", background=[("active", surface)], foreground=[("disabled", muted)])
     style.configure("TButton", padding=(12, 7), background=surface, foreground=text, bordercolor=border, focusthickness=1, focuscolor=accent)
     style.map("TButton", background=[("active", button_active), ("pressed", selected)], foreground=[("active", text)], bordercolor=[("focus", accent), ("active", accent)])
-    style.configure("SearchHistory.TButton", padding=(4, 1), background=surface, foreground=text, bordercolor=border, focusthickness=1, focuscolor=accent)
-    style.map("SearchHistory.TButton", background=[("active", button_active), ("pressed", selected)], foreground=[("active", text)], bordercolor=[("focus", accent), ("active", accent)])
     style.configure("TEntry", fieldbackground=surface, foreground=text, bordercolor=border, lightcolor=border, darkcolor=border, insertcolor=text)
     style.map("TEntry", fieldbackground=[("disabled", surface_alt)], foreground=[("disabled", muted)])
     style.configure("Invalid.TEntry", fieldbackground=surface, foreground=text, bordercolor=danger_text, lightcolor=danger_text, darkcolor=danger_text, insertcolor=text)
@@ -669,6 +656,7 @@ def _apply_palette_styles(app: tk.Tk, palette: ThemePalette) -> None:
     style.map("Accent.TButton", background=[("active", accent), ("pressed", accent)], foreground=[("active", "#ffffff"), ("disabled", "#d9e4f4")])
     style.configure("Danger.TButton", padding=(12, 7), foreground=danger_text, background=surface, bordercolor=danger_border)
     style.map("Danger.TButton", background=[("active", danger_active), ("pressed", danger_pressed)])
+    install_workspace_styles(app, palette, accent, dark=dark_mode, accent_soft=accent_soft)
     style.configure("DangerZone.TLabelframe", background=surface, bordercolor=danger_border, lightcolor=danger_border, darkcolor=danger_border, relief="solid")
     style.configure("DangerZone.TLabelframe.Label", background=surface, foreground=danger_text, font=(ui_font[0], ui_font[1], "bold"))
     style.configure("DangerZone.TLabel", background=surface, foreground=danger_text)
@@ -869,14 +857,12 @@ def refresh_checkbox_images(app) -> None:
     theme = getattr(appearance, "theme", "default")
     accent = appearance_accent(appearance)
     palette = palette_for_theme(theme)
-    background = palette.surface
-    border = palette.border
     if not isinstance(app, tk.Misc):
         return
-    app._img_unchecked, app._img_checked = _create_checkbox_images(app, background=background, border=border, check=accent)
+    app._img_unchecked, app._img_checked = workspace_checkboxes(app, palette.muted, accent)
     tree = getattr(app, "_tree", None)
     if tree is not None:
-        tree.set_checkbox_images(app._img_unchecked, app._img_checked)
+        tree.set_checkbox_images(app._img_unchecked, app._img_checked, mixed_color=accent)
 
 
 def install_shortcut_manager(app) -> None:
@@ -1037,12 +1023,13 @@ def build_main_ui(self) -> None:
     menubar.add_cascade(label="Hilfe", menu=help_menu)
     self._app_menu_sources = {"Datei": file_menu, "Auswahl": selection_menu, "Ansicht": view_menu, "Einstellungen": settings_menu, "Hilfe": help_menu}
 
-    self._main_frame = ttk.Frame(self)
+    self._main_frame = ttk.Frame(self, style="Workspace.TFrame")
     self._main_frame.grid(row=0, column=0, sticky="nsew")
     self._main_frame.columnconfigure(0, weight=1)
-    self._main_frame.rowconfigure(3, weight=1)
+    self._main_frame.rowconfigure(2, weight=1)
+    palette = palette_for_theme(self.settings.appearance.theme)
 
-    header = ttk.Frame(self._main_frame, style="Header.TFrame", padding=(18, 7))
+    header = ttk.Frame(self._main_frame, style="Header.TFrame", padding=(18, 8, 18, 5))
     header.grid(row=0, column=0, sticky="ew")
     header.columnconfigure(0, weight=1)
     brand_wrap = ttk.Frame(header, style="HeaderBrand.TFrame")
@@ -1061,41 +1048,64 @@ def build_main_ui(self) -> None:
     self._toolbar_buttons["show_add_connection"] = ttk.Button(
         header,
         text="Neue Verbindung",
+        style="Quick.TButton",
         command=lambda: add_session_callback(self),
     )
-    _decorate(self._toolbar_buttons["show_add_connection"], icon="plus-lg")
-    settings_button = ttk.Button(header, text="Einstellungen", command=lambda: show_settings_view_callback(self))
+    workspace_icon(self, self._toolbar_buttons["show_add_connection"], "plus", palette)
+    settings_button = ttk.Button(header, text="Einstellungen", style="Quick.TButton", command=lambda: show_settings_view_callback(self))
     settings_button.grid(row=0, column=2, padx=(8, 0))
-    _decorate(settings_button, icon="gear")
+    workspace_icon(self, settings_button, "settings", palette)
 
-    ttk.Label(self._main_frame, text="Verbindungen", style="WorkspaceTitle.TLabel").grid(
-        row=1, column=0, sticky="w", padx=18, pady=(13, 7))
-    controls = ttk.Frame(self._main_frame, style="TreeSurface.TFrame")
-    controls.grid(row=2, column=0, sticky="ew", padx=18)
+    controls = ttk.Frame(self._main_frame, style="Workspace.TFrame")
+    controls.grid(row=1, column=0, sticky="ew", padx=18, pady=(4, 0))
     controls.columnconfigure(0, weight=1)
-    command_bar = ttk.Frame(controls, style="TreeSurface.TFrame", padding=(8, 6))
+    command_bar = ttk.Frame(controls, style="Workspace.TFrame")
     command_bar.grid(row=0, column=0, sticky="ew")
     command_bar.columnconfigure(0, weight=1)
-    search_wrap = ttk.Frame(command_bar, style="SearchBar.TFrame", padding=(8, 3))
+    search_wrap = ttk.Frame(command_bar, style="SearchBar.TFrame", padding=(10, 4))
     search_wrap.grid(row=0, column=0, sticky="ew", padx=(0, 10))
     search_wrap.columnconfigure(1, weight=1)
-    ttk.Label(search_wrap, text="⌕", style="SearchIcon.TLabel").grid(row=0, column=0, padx=(2, 7))
+    search_icon = ttk.Label(search_wrap, style="SearchIcon.TLabel")
+    search_icon.grid(row=0, column=0, padx=(0, 7))
+    workspace_icon(self, search_icon, "search", palette)
     self._search_var = tk.StringVar(value=self._initial_toolbar_search_texts.get("main", ""))
     self._search_history = list(self._initial_toolbar_search_texts.get("search_history", []))
     self._search_entry = ttk.Entry(search_wrap, textvariable=self._search_var, style="SearchEntry.TEntry")
     self._search_entry.grid(row=0, column=1, sticky="ew")
-    self._search_history_btn = ttk.Button(search_wrap, text="▾", width=1, style="SearchHistory.TButton", command=lambda: show_search_history_menu_callback(self))
+    placeholder = ttk.Label(search_wrap, text="Name, Hostname oder Benutzer suchen", style="SearchIcon.TLabel")
+    self._search_history_btn = ttk.Button(search_wrap, style="SearchHistory.TButton",
+                                          command=lambda: show_search_history_menu_callback(self))
     self._search_history_btn.grid(row=0, column=2, sticky="ns", padx=(6, 0))
+    workspace_icon(self, self._search_history_btn, "chevron", palette)
+
+    def update_search_chrome(*_):
+        focused = self.focus_get() == self._search_entry
+        search_wrap.configure(style="FocusedSearchBar.TFrame" if focused else "SearchBar.TFrame")
+        if focused or self._search_var.get():
+            placeholder.place_forget()
+        else:
+            placeholder.place(in_=self._search_entry, x=2, rely=0.5, anchor="w", relwidth=1, width=-4)
+            placeholder.lift()
+
+    def focus_search_field(_event):
+        self._search_entry.focus_set()
+        return "break"
+
+    for widget in (search_icon, placeholder):
+        widget.bind("<Button-1>", focus_search_field)
+    for event in ("<FocusIn>", "<FocusOut>"):
+        self._search_entry.bind(event, update_search_chrome, add="+")
+    self._search_var.trace_add("write", update_search_chrome)
+    update_search_chrome()
 
     self._connect_btn = ttk.Button(
         command_bar,
         text="Verbinden",
-        style="Accent.TButton",
+        style="WorkspacePrimary.TButton",
         command=lambda: connect_selected_sessions_callback(self),
         state=tk.DISABLED,
     )
     self._connect_btn.grid(row=0, column=1)
-    _decorate(self._connect_btn, icon="terminal")
 
     from .actions_restart_templates import open_restart_templates
     self._mass_restart_button = ttk.Button(
@@ -1103,9 +1113,9 @@ def build_main_ui(self) -> None:
         command=lambda: open_restart_templates(self, self._tree.get_selected_sessions()),
     )
     self._mass_restart_button.grid(row=0, column=2, padx=(6, 0))
-    _decorate(self._mass_restart_button, icon="power")
+    workspace_icon(self, self._mass_restart_button, "restart", palette)
 
-    quick_bar = ttk.Frame(controls, style="TreeSurface.TFrame", padding=(8, 0, 8, 6))
+    quick_bar = ttk.Frame(controls, style="Workspace.TFrame", padding=(0, 4, 0, 5))
     quick_bar.grid(row=1, column=0, sticky="ew")
     self._quick_bar = quick_bar
     self._toolbar_specs = {
@@ -1122,47 +1132,36 @@ def build_main_ui(self) -> None:
         "show_check_hosts": ("Hosts prüfen", lambda: self._tree.check_selected_hosts(timeout=self.settings.host_check_timeout_seconds)),
         "show_restart_servers": ("Server neu starten…", lambda: restart_servers_callback(self, self._tree.get_selected_sessions())),
     }
-    quick_icons = {
-        "show_select_all": "check2-square",
-        "show_deselect_all": "square",
-        "show_expand_all": "chevron-expand",
-        "show_collapse_all": "chevron-contract",
-        "show_reload": "arrow-repeat",
-        "show_open_tunnel": "ethernet",
-        "show_run_remote_command": "terminal",
-        "show_deploy_certificate_files": "cloud-upload",
-        "show_replace_certificates": "shield-lock",
-        "show_check_hosts": "shield-check",
-        "show_restart_servers": "power",
-    }
     for key in TOOLBAR_BUTTON_ORDER:
         if key == "show_add_connection":
             continue
         label, command = self._toolbar_specs[key]
         button = ttk.Button(quick_bar, text=label, style="Quick.TButton", command=command)
         self._toolbar_buttons[key] = button
-        _decorate(button, icon=quick_icons.get(key))
+        if key == "show_reload":
+            workspace_icon(self, button, "restart", palette)
     self._toolbar_overflow_menu = tk.Menu(quick_bar, tearoff=False)
     self._toolbar_overflow_btn = ttk.Menubutton(
         quick_bar,
-        text=f"Mehr{_MENU_ARROW_GAP}",
+        text="Mehr",
         menu=self._toolbar_overflow_menu,
-        style="Quick.TButton",
+        style="Workspace.TMenubutton",
     )
-    _decorate(self._toolbar_overflow_btn, icon="three-dots")
+    ttk.Frame(controls, style="WorkspaceRule.TFrame", height=1).grid(row=2, column=0, sticky="ew")
     layout_toolbar_buttons(self)
     self._main_frame.bind("<Configure>", lambda event: _on_main_frame_resized(self, event), add="+")
 
     refresh_checkbox_images(self)
 
     self._session_area = ttk.PanedWindow(self._main_frame, orient="horizontal")
-    self._session_area.grid(row=3, column=0, sticky="nsew", padx=18, pady=(0, 0))
+    self._session_area.grid(row=2, column=0, sticky="nsew", padx=18, pady=(0, 0))
     from .actions_sessions import copy_external_session
     self._tree = SessionTree(
         self._session_area,
         sessions=self._sessions,
         img_unchecked=self._img_unchecked,
         img_checked=self._img_checked,
+        mixed_color=appearance_accent(self.settings.appearance),
         on_selection_changed=lambda count: on_selection_changed_callback(self, count),
         initial_open_folders=self._initial_open_folders,
         initial_session_colors=self._initial_session_colors,
@@ -1224,7 +1223,8 @@ def build_main_ui(self) -> None:
     self._tree._tv.bind("<<TreeviewSelect>>", refresh_visible_details, add="+")
     self._tree._tv.bind("<FocusIn>", refresh_visible_details, add="+")
 
-    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(8, 4))
+    ttk.Frame(self._main_frame, style="WorkspaceRule.TFrame", height=1).grid(row=3, column=0, sticky="ew", padx=18)
+    status_bar = ttk.Frame(self._main_frame, style="StatusBar.TFrame", padding=(0, 4))
     status_bar.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 8))
     status_bar.columnconfigure(0, weight=1)
     self._selection_status_var = tk.StringVar(value="Keine Verbindung ausgewählt")

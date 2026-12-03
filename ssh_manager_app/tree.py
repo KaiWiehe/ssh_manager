@@ -94,13 +94,14 @@ class SessionTree(ttk.Frame):
         favorite_keys_getter=None,          # Callable[[], set[str]] | None
         on_hide_column=None,                # Callable[[str], None] | None
         toolbar_settings: ToolbarSettings | None = None,
+        mixed_color: str | None = None,
         selection_only: bool = False,
     ):
         super().__init__(parent)
         self._sessions = sessions
         self._img_unchecked = img_unchecked
         self._img_checked = img_checked
-        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked)
+        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked, mixed_color)
         self._on_selection_changed = on_selection_changed
         self._on_quick_connect = on_quick_connect
         self._on_connect_sessions = on_connect_sessions
@@ -187,6 +188,7 @@ class SessionTree(ttk.Frame):
             # Native selection is used only as the visible keyboard cursor.
             # Multi-selection continues to be represented by our checkboxes.
             selectmode="browse",
+            style="Workspace.Treeview",
         )
         self._tv.heading("#0", text="Name", anchor="w")
         self._tv.heading("username", text="Benutzer", anchor="w")
@@ -205,7 +207,7 @@ class SessionTree(ttk.Frame):
         self._tv.column("port", width=self._DEFAULT_COLUMN_WIDTHS["port"], stretch=True)
         self._tv.column("notes", width=self._DEFAULT_COLUMN_WIDTHS["notes"], stretch=True)
 
-        vsb = ttk.Scrollbar(self, orient="vertical", command=self._tv.yview)
+        vsb = ttk.Scrollbar(self, orient="vertical", style="Workspace.Vertical.TScrollbar", command=self._tv.yview)
         self._tv.configure(yscrollcommand=vsb.set)
 
         self._tv.grid(row=0, column=0, sticky="nsew")
@@ -305,8 +307,8 @@ class SessionTree(ttk.Frame):
     def _configure_visual_tags(self) -> None:
         """Separates folder rows and hovered rows without changing their data."""
         style = ttk.Style(self)
-        folder_background = style.lookup("Treeview.Heading", "background") or "#f8fafc"
-        folder_foreground = style.lookup("Treeview.Heading", "foreground") or "#172033"
+        folder_background = style.lookup("WorkspaceFolder.TLabel", "background") or "#f8fafc"
+        folder_foreground = style.lookup("WorkspaceFolder.TLabel", "foreground") or "#172033"
         folder_font = style.lookup("Treeview.Heading", "font") or "TkDefaultFont"
         hover_background = style.lookup("TreeHover.TFrame", "background") or folder_background
         self._tv.tag_configure(
@@ -435,7 +437,7 @@ class SessionTree(ttk.Frame):
         # Hintergrundfarbe des Treeview-Headers ermitteln (Fallback grau)
         try:
             style = ttk.Style(self)
-            header_bg = style.lookup("Treeview.Heading", "background") or "#f8fafc"
+            header_bg = style.lookup("Workspace.Treeview.Heading", "background") or "#f8fafc"
             idle_fg = style.lookup("Muted.TLabel", "foreground") or "#687386"
             hover_fg = style.lookup("TLabel", "foreground") or "#172033"
         except tk.TclError:
@@ -1184,12 +1186,13 @@ class SessionTree(ttk.Frame):
         self._on_selection_changed(count)
 
     @staticmethod
-    def _partial_checkbox(unchecked, checked):
+    def _partial_checkbox(unchecked, checked, color=None):
         if unchecked.width() < 12 or unchecked.height() < 9 or checked.width() < 7 or checked.height() < 13:
             return unchecked
         mixed = unchecked.copy()
-        mark = checked.get(6, 12)
-        color = "#%02x%02x%02x" % mark if isinstance(mark, tuple) else mark
+        if color is None:
+            mark = checked.get(6, 12)
+            color = "#%02x%02x%02x" % mark if isinstance(mark, tuple) else mark
         mixed.put(color, to=(4, 7, 12, 9))
         return mixed
 
@@ -1899,11 +1902,11 @@ class SessionTree(ttk.Frame):
             self._suppress_open_state_events -= 1
         self._notify_ui_state_changed()
 
-    def set_checkbox_images(self, img_unchecked: tk.PhotoImage, img_checked: tk.PhotoImage) -> None:
+    def set_checkbox_images(self, img_unchecked: tk.PhotoImage, img_checked: tk.PhotoImage, *, mixed_color: str | None = None) -> None:
         """Aktualisiert die Checkbox-Icons, z.B. nach Theme-Wechsel."""
         self._img_unchecked = img_unchecked
         self._img_checked = img_checked
-        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked)
+        self._img_mixed = self._partial_checkbox(img_unchecked, img_checked, mixed_color)
         for item_id in self._item_to_session:
             state = self._checked.get(item_id, False)
             self._tv.item(item_id, image=self._img_checked if state else self._img_unchecked)
