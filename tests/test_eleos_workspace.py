@@ -81,12 +81,27 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         toolbar_button.event_generate("<Leave>")
         _verify_hover_tiles(app)
 
+        def wait_for_ui(predicate):
+            # The Windows window manager and batched tree updates can outlive a single update().
+            from time import monotonic, sleep
+
+            deadline = monotonic() + 3
+            while monotonic() < deadline:
+                app.update()
+                if predicate():
+                    return
+                sleep(.01)
+            assert predicate(), "Expected UI state was not reached"
+
+        def resize_and_wait(geometry, expected_capacity):
+            app.geometry(geometry)
+            wait_for_ui(lambda: app._toolbar_capacity == expected_capacity)
+
+        resize_and_wait("1180x800+25+25", 5)
         wide_dividers = check_dividers()
-        app.geometry("650x650+25+25")
-        app.update()
+        resize_and_wait("650x650+25+25", 2)
         assert 0 < check_dividers() < wide_dividers
-        app.geometry("1180x800+25+25")
-        app.update()
+        resize_and_wait("1180x800+25+25", 5)
         assert check_dividers() == wide_dividers
         toolbar = app.settings.toolbar
         app.settings.toolbar = replace(toolbar, **{key: False for key in app._toolbar_specs if not key.startswith("action:")},
@@ -110,11 +125,9 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert not placeholder.winfo_ismapped()
         assert search_wrap.cget("style") == "FocusedSearchBar.TFrame"
         app._search_entry.insert(0, "test30.invalid")
-        app.update()
-        assert [session.hostname for session in app._tree._item_to_session.values()] == ["test30.invalid"]
+        wait_for_ui(lambda: [session.hostname for session in app._tree._item_to_session.values()] == ["test30.invalid"])
         app._search_entry.delete(0, "end")
-        app.update()
-        assert len(app._tree._item_to_session) == 30
+        wait_for_ui(lambda: len(app._tree._item_to_session) == 30)
         app._tree.expand_all()
         app.update()
         tree = app._tree._tv
