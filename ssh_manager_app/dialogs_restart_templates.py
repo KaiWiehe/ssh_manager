@@ -17,6 +17,7 @@ import uuid
 from .restart_templates import (all_connections, folder_paths, new_template, resolve_targets, service_check,
                                 target_fingerprint, validate_library, validate_template)
 from .restart_runtime import MODE_LABELS
+from .ui_chrome import post_menu
 from .ui_components import fit_window_to_parent, install_context_help
 from .workers import run_worker
 from .restart_passwords import seal, unseal, passwords_for_run
@@ -766,24 +767,67 @@ class RestartTemplatesDialog(AppWindow):
         self.list.pack(side="left", fill="both", expand=True)
         self.list.bind("<Double-1>", self._open_clicked)
         self.list.bind("<Return>", lambda _: self.open_selected())
-        buttons = ttk.Frame(self.library_frame)
-        buttons.pack(fill="x", pady=(10, 6))
-        ttk.Button(buttons, text="Aus Auswahl erstellen", command=self.create).pack(side="left", padx=(0, 8))
-        self.open_button = ttk.Button(buttons, text="Öffnen / bearbeiten", command=self.open_selected)
-        self.open_button.pack(side="left")
-        transfer = ttk.Frame(self.library_frame)
-        transfer.pack(fill="x", pady=(0, 6))
-        ttk.Button(transfer, text="Vorlage importieren…", command=self.import_transfer).pack(side="left", padx=(0, 8))
-        self.export_transfer_button = ttk.Button(transfer, text="Vorlage übertragen (JSON)…", command=self.export_transfer)
-        self.export_transfer_button.pack(side="left")
-        organization = ttk.Frame(self.library_frame)
-        organization.pack(fill="x")
-        ttk.Button(organization, text="Neuer Ordner…", command=self.create_folder).pack(side="left", padx=(0, 8))
-        self.organize_button = ttk.Button(organization, text="Organisieren…", command=self.organize_selected)
-        self.organize_button.pack(side="left", padx=(0, 8))
-        self.delete_button = ttk.Button(organization, text="Löschen…", command=self.delete_selected)
-        self.delete_button.pack(side="left")
-        self.list.bind("<<TreeviewSelect>>", self.update_library_buttons)
+        ttk.Label(self.library_frame, style="Muted.TLabel",
+                  text="Aktionen: Rechtsklick auf Vorlage, Ordner oder freien Bereich · Umschalt+F10").pack(
+                      anchor="w", pady=(8, 0))
+        self.list.bind("<Button-3>", self._library_context_from_pointer)
+        self.list.bind("<Shift-F10>", self._library_context_from_keyboard)
+        self.list.bind("<Menu>", self._library_context_from_keyboard)
+
+    def _library_context_from_pointer(self, event):
+        row = self.list.identify_row(event.y)
+        if row:
+            if row not in self.list.selection():
+                self.list.selection_set(row)
+            self.list.focus(row)
+        else:
+            self.list.selection_remove(*self.list.selection())
+        self.list.focus_set()
+        self._show_library_context(event.x_root, event.y_root)
+        return "break"
+
+    def _library_context_from_keyboard(self, _event):
+        selected = self.list.selection()
+        row = self.list.focus()
+        if selected and row not in selected:
+            row = selected[0]
+        if selected and row:
+            self.list.see(row)
+        bounds = self.list.bbox(row) if selected and row else ()
+        x, y = (bounds[0] + 8, bounds[1] + bounds[3]) if bounds else (8, 24)
+        self._show_library_context(self.list.winfo_rootx() + x, self.list.winfo_rooty() + y)
+        return "break"
+
+    def _show_library_context(self, x, y):
+        menu = tk.Menu(self.list, tearoff=False)
+        templates = self.selected_templates()
+        folder = self.selected_folder()
+        targets = set(self.list.selection())
+
+        def target_action(command):
+            # A popup is modeless; do not act on a different row if another
+            # window refreshed the template library while the menu was open.
+            if owner_alive(self) and targets == set(self.list.selection()):
+                command()
+
+        def scoped(label, command, **options):
+            menu.add_command(label=label, command=lambda: target_action(command), **options)
+
+        if len(templates) == 1:
+            scoped("Öffnen / bearbeiten", self.open_selected)
+            scoped("Vorlage übertragen (JSON)…", self.export_transfer,
+                   state="disabled" if self._exporting_transfer else "normal")
+        if folder or templates:
+            scoped("Verschieben…" if len(templates) > 1 else "Organisieren…", self.organize_selected)
+        if folder or len(templates) == 1:
+            scoped("Löschen…", self.delete_selected)
+        if menu.index("end") is not None:
+            menu.add_separator()
+
+        menu.add_command(label="Aus Auswahl erstellen", command=self.create)
+        menu.add_command(label="Vorlage importieren…", command=self.import_transfer)
+        scoped("Neuer Unterordner…" if folder else "Neuer Ordner…", self.create_folder)
+        return post_menu(menu, x, y, destroy_menu=True)
 
     def _open_clicked(self, event):
         row = self.list.identify_row(event.y)
@@ -798,18 +842,8 @@ class RestartTemplatesDialog(AppWindow):
         selected = self.list.selection()
         return selected if all(row not in self.list.folder_rows for row in selected) else ()
 
-    def update_library_buttons(self, _event=None):
-        templates = self.selected_templates()
-        folder = self.selected_folder()
-        self.open_button.configure(state="normal" if len(templates) == 1 else "disabled")
-        self.export_transfer_button.configure(state="normal" if len(templates) == 1 and not self._exporting_transfer else "disabled")
-        self.organize_button.configure(state="normal" if folder or templates else "disabled",
-                                       text="Verschieben…" if len(templates) > 1 else "Organisieren…")
-        self.delete_button.configure(state="normal" if folder or len(templates) == 1 else "disabled")
-
     def refresh_library(self, *, reveal=()):
         self.list.refresh(self.library, reveal=reveal)
-        self.update_library_buttons()
 
     def export_transfer(self):
         from .restart_template_transfer import build_transfer, write_transfer
@@ -831,7 +865,6 @@ class RestartTemplatesDialog(AppWindow):
         def finish():
             if owner_alive(self):
                 self._exporting_transfer = False
-                self.update_library_buttons()
 
         def failed(error):
             finish()
@@ -850,7 +883,6 @@ class RestartTemplatesDialog(AppWindow):
                 finish()
 
         self._exporting_transfer = True
-        self.update_library_buttons()
         run_worker(self, lambda: build_transfer(item, connections), save_file, failed)
 
     @single_pending

@@ -3,13 +3,59 @@ from __future__ import annotations
 
 from threading import Event
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from .ui_components import fit_window_to_parent
 from .wildfly_deployments import validate_wildfly_settings
 from .window_policy import AppWindow
 from .workers import run_worker
+
+
+class _TextResizeHandle(ttk.Button):
+    """Resize one multiline field in whole rows, using drag or keyboard."""
+
+    MIN_ROWS, MAX_ROWS = 2, 20
+
+    def __init__(self, parent, area):
+        super().__init__(parent, text="↕ Feldhöhe ändern (ziehen oder ↑ / ↓)",
+                         cursor="sb_v_double_arrow", style="Quick.TButton",
+                         command=lambda: self._resize_by(1))
+        self.area = area
+        self._drag_origin = None
+        self.bind("<ButtonPress-1>", self._begin)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._finish)
+        self.bind("<Up>", lambda _: self._resize_by(-1))
+        self.bind("<Down>", lambda _: self._resize_by(1))
+
+    def _begin(self, event):
+        if not self.instate(("disabled",)):
+            self.focus_set()
+            line = font.Font(root=self, font=self.area.cget("font")).metrics("linespace")
+            self._drag_origin = (event.y_root, int(self.area.cget("height")), max(1, line))
+        return "break"
+
+    def _drag(self, event):
+        if self._drag_origin is not None and not self.instate(("disabled",)):
+            origin_y, rows, line = self._drag_origin
+            self._set_height(rows + round((event.y_root - origin_y) / line))
+        return "break"
+
+    def _finish(self, event):
+        self._drag(event)
+        self._drag_origin = None
+        return "break"
+
+    def _resize_by(self, rows):
+        if not self.instate(("disabled",)):
+            self._set_height(int(self.area.cget("height")) + rows)
+        return "break"
+
+    def _set_height(self, rows):
+        rows = max(self.MIN_ROWS, min(self.MAX_ROWS, rows))
+        if rows != int(self.area.cget("height")):
+            self.area.configure(height=rows)
 
 
 class WildFlyCheckDialog(AppWindow):
@@ -75,7 +121,19 @@ class WildFlyCheckDialog(AppWindow):
                 canvas.yview_scroll(2, "units")
             return "break"
 
+        def reveal_focus(event):
+            widget = event.widget
+            top = widget.winfo_rooty() - canvas.winfo_rooty()
+            bottom = top + widget.winfo_height()
+            bounds = canvas.bbox(form_window)
+            if bounds and bounds[3] > 0 and (top < 0 or bottom > canvas.winfo_height()):
+                # Keep the start of a field visible even if the entire field is taller than the viewport.
+                offset = top if top < 0 or widget.winfo_height() >= canvas.winfo_height() else bottom - canvas.winfo_height()
+                canvas.yview_moveto((canvas.canvasy(0) + offset) / bounds[3])
+
         def bind_scroll(widget):
+            if isinstance(widget, (ttk.Entry, ttk.Checkbutton, _TextResizeHandle, tk.Text)):
+                widget.bind("<FocusIn>", reveal_focus, add="+")
             for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 widget.bind(sequence, scroll_form, add="+")
             for child in widget.winfo_children():
@@ -109,13 +167,17 @@ class WildFlyCheckDialog(AppWindow):
         transport.grid(row=4, column=1, sticky="w", pady=(0, 3))
         self.inputs.append(transport)
         self.lists = {}
-        automatic = ("Ohne Scanner optional: Standardmäßig prüft die App die aktiven Deployments."
+        self.resize_handles = {}
+        automatic = ("Leer lassen, wenn kein Scanner aktiv ist: Die App prüft dann die aktuell aktiven Deployments."
                      if status_only else
-                     "Ohne Scanner optional: Die Vorprüfung ermittelt die aktiven Deployments.")
+                     "Leer lassen, wenn kein Scanner aktiv ist: Die Vorprüfung nimmt dann die aktuell aktiven Deployments als Soll.")
         for row, (key, caption, hint) in enumerate((
-            ("expected", "Soll-Deployments", "Ein Name pro Zeile, z. B. webclient.war. " + automatic),
-            ("scanner_dirs", "Scanner-Verzeichnisse", "Nur bei aktivem Scanner: alle überwachten absoluten Pfade, "
-                "z. B. /opt/wildfly/standalone/deployments. Dann sind Soll-Deployments Pflicht."),
+            ("expected", "Soll-Deployments", "Welche Anwendungen müssen bereit sein? "
+                "Je Zeile ein Deployment-Name ohne Pfad, z. B. webclient.war. " + automatic),
+            ("scanner_dirs", "Scanner-Verzeichnisse", "Ohne aktiven Deployment-Scanner leer lassen. "
+                "Sonst alle vom Scanner überwachten absoluten Pfade eintragen, je Zeile einen "
+                "(z. B. /opt/wildfly/standalone/deployments), und die Soll-Deployments angeben. "
+                "Die App gleicht die Verzeichnisse ab und liest dort Fehlermarker."),
         ), 5):
             ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", pady=4, padx=(0, 10))
             section = ttk.Frame(form)
@@ -123,9 +185,11 @@ class WildFlyCheckDialog(AppWindow):
             area = ScrolledText(section, wrap="none", height=2, width=28)
             area.pack(fill="x")
             area.insert("1.0", "\n".join(existing.get(key, [])))
-            add_hint(section, hint)
             self.lists[key] = area
-            self.inputs.append(area)
+            resize = self.resize_handles[key] = _TextResizeHandle(section, area)
+            resize.pack(fill="x", pady=(1, 2))
+            add_hint(section, hint)
+            self.inputs.extend((area, resize))
         bind_scroll(canvas)
         self.output = ScrolledText(body, wrap="word", height=3, width=40, state="disabled")
         self.output.grid(row=4, columnspan=2, sticky="nsew", pady=(4, 7))
@@ -136,15 +200,19 @@ class WildFlyCheckDialog(AppWindow):
         self.save_button = ttk.Button(buttons, text="Übernehmen", command=self.save, style="Accent.TButton")
         self.save_button.pack(side="right")
         ttk.Button(buttons, text="Abbrechen", command=self.destroy).pack(side="right", padx=6)
-        self.show("Mit „Lesende Prüfung testen“ kannst du die Angaben an diesem Server prüfen. "
-                  "„Übernehmen“ fügt die Prüfung zum Dienst hinzu. Die Vorlage speicherst du danach separat.")
+        self.show("„Lesende Prüfung testen“ zeigt den aktuellen Status. Es werden keine Felder ausgefüllt "
+                  "oder geändert. „Übernehmen“ fügt die Prüfung zum Dienst hinzu. "
+                  "Die Vorlage speicherst du danach separat.")
         self.update_controls()
         fit_window_to_parent(self, parent, 790, 710, min_height=440)
 
     def update_controls(self):
         enabled = self.enabled.get()
+        active = enabled and not self.running
         for widget in self.inputs:
-            widget.configure(state="normal" if enabled and not self.running else "disabled")
+            widget.configure(state="normal" if active else "disabled")
+            if isinstance(widget, _TextResizeHandle):
+                widget.configure(cursor="sb_v_double_arrow" if active else "")
         self.test_button.configure(state="normal" if enabled and not self.running else "disabled")
         for button in (self.enable_button, self.save_button):
             button.configure(state="disabled" if self.running else "normal")

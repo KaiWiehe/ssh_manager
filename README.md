@@ -528,16 +528,17 @@ Benutzer. Pro Server Dienste über den Servicebrowser auswählen, entfernen
 oder den Sollzustand aktiv/inaktiv wählen.
 Benutzer gelten nur für die Vorlage, auch bei SSH-Aliasen.
 
-Unter **Vorlagen** legst du mit **Neuer Ordner…** Bereiche wie Neubrandenburg,
-Essen oder Test an. **Organisieren…** verschiebt einen Ordner oder eine Vorlage und
+Rechtsklick auf die Vorlagenliste oder Umschalt+F10 öffnet die Aktionen. Mit **Neuer Ordner…**
+legst du Bereiche an; Rechtsklick auf einen Ordner bietet **Neuer Unterordner…**.
+**Organisieren…** verschiebt einen Ordner oder eine Vorlage und
 weist ihr eine Farbe zu, etwa Grün für Test oder Rot für Live. Ordner können
 Unterordner enthalten. Markiere mehrere Vorlagen mit Strg oder Umschalt und
 verschiebe sie gemeinsam. Ohne Ordner erscheinen Vorlagen auf der obersten Ebene.
 
 **Neustart-Vorlage auf einen anderen Rechner übertragen**
 
-Im Reiter **Vorlagen** eine gespeicherte Vorlage markieren und **Vorlage übertragen (JSON)…**
-wählen. Auf dem zweiten Rechner **Vorlage importieren…** öffnen und die Zielvorschau
+Im Reiter **Vorlagen** eine gespeicherte Vorlage rechtsklicken und **Vorlage übertragen (JSON)…**
+wählen. Auf dem zweiten Rechner per Rechtsklick **Vorlage importieren…** öffnen und die Zielvorschau
 bestätigen. Der Import erstellt eigene App-Verbindungen mit den ursprünglichen Namen
 und Verbindungsordnern. Host, Port, SSH-Benutzer, Reihenfolge, Dienste und Ablauf werden
 übernommen. Gleichnamige vorhandene Verbindungen werden nicht verwendet oder geändert.

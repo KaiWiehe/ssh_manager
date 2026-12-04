@@ -173,6 +173,77 @@ def test_restart_authentication_error_offers_key_for_failed_account(app, monkeyp
     perform_reboot.assert_not_called()
 
 
+@pytest.mark.parametrize("status_only", [False, True])
+def test_library_context_menu_is_discoverable_and_scoped(app, monkeypatch, status_only):
+    first, second = [new_template([session]) for session in app._app_sessions[:2]]
+    folder = {"id": "test-folder", "name": "Testordner", "parent": ""}
+    first.update(name="Alpha", folder=folder["id"])
+    second.update(name="Beta")
+    app._initial_toolbar_search_texts["restart_templates"] = {
+        "schema": 1, "items": [first, second], "folders": [folder],
+    }
+    window = RestartTemplatesDialog(app, [], status_only=status_only)
+    app.update()
+    assert any("Rechtsklick" in child.cget("text") and "Umschalt+F10" in child.cget("text")
+               for child in window.library_frame.winfo_children() if isinstance(child, ttk.Label))
+    assert not any(isinstance(child, ttk.Button) for frame in window.library_frame.winfo_children()
+                   for child in frame.winfo_children())
+
+    calls = []
+    monkeypatch.setattr(window, "open_selected", lambda: calls.append(window.list.selection()))
+    globals_ = ["Aus Auswahl erstellen", "Vorlage importieren…", "Neuer Ordner…"]
+
+    def labels(popup):
+        return [popup.menu.entrycget(index, "label")
+                for index in range(popup.menu.index("end") + 1) if popup.menu.type(index) == "command"]
+
+    def right_click(row=None):
+        if row:
+            x, y, _, height = window.list.bbox(row)
+            window.list.event_generate("<Button-3>", x=x + 12, y=y + height // 2)
+        else:
+            window.list.event_generate("<Button-3>", x=40, y=window.list.winfo_height() - 12)
+        popup = app._active_menu_popup
+        assert popup is not None
+        return popup
+
+    popup = right_click(first["id"])
+    assert window.list.selection() == (first["id"],)
+    assert labels(popup) == ["Öffnen / bearbeiten", "Vorlage übertragen (JSON)…", "Organisieren…", "Löschen…", *globals_]
+    # Even if the selection changes while the modeless popup is open, a
+    # context action must not accidentally apply to a different template.
+    window.list.selection_set(second["id"])
+    popup._activate(0, 0)
+    assert not calls
+
+    window.list.focus_force()
+    app.update()
+    window.list.event_generate("<Shift-F10>")
+    popup = app._active_menu_popup
+    assert popup is not None and labels(popup)[0] == "Öffnen / bearbeiten"
+    popup._activate(0, 0)
+    assert calls == [(second["id"],)]
+
+    window.list.selection_set(first["id"], second["id"])
+    popup = right_click(first["id"])
+    assert set(window.list.selection()) == {first["id"], second["id"]}
+    assert labels(popup) == ["Verschieben…", *globals_]
+    popup.close()
+
+    folder_row = next(iter(window.list.folder_rows))
+    popup = right_click(folder_row)
+    assert window.selected_folder() == folder["id"]
+    assert labels(popup) == ["Organisieren…", "Löschen…", *globals_[:-1], "Neuer Unterordner…"]
+    popup.close()
+
+    popup = right_click()
+    assert not window.list.selection()
+    assert labels(popup) == globals_
+    popup.close()
+    assert not app.grab_current()
+    window.destroy()
+
+
 def test_organize_library_with_nested_folders_colors_and_multiple_templates(app, monkeypatch):
     from ssh_manager_app.shortcuts import ShortcutAction, ShortcutManager
 

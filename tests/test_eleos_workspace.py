@@ -294,7 +294,7 @@ def _verify_hover_tiles(app):
 def _verify_wildfly_discovery(restart, monkeypatch):
     from time import monotonic
     from ssh_manager_app import dialogs_wildfly_discovery as ui
-    from ssh_manager_app.wildfly_discovery import Finding, HostFindings
+    from ssh_manager_app.wildfly_discovery import AUTH_BLOCKED, AUTH_REQUIRED, Finding, HostFindings
 
     settings = {"cli_path": "/opt/wildfly/bin/jboss-cli.sh", "base_dir": "/srv/wildfly",
                 "address": "127.0.0.1", "port": 10090, "https": False}
@@ -312,7 +312,8 @@ def _verify_wildfly_discovery(restart, monkeypatch):
         return "verified"
 
     monkeypatch.setattr(ui, "discover_targets", discover)
-    monkeypatch.setattr(ui, "local_verify", lambda *args: "Anmeldung erforderlich")
+    reasons = iter((AUTH_BLOCKED, AUTH_REQUIRED))
+    monkeypatch.setattr(ui, "local_verify", lambda *args: next(reasons))
     monkeypatch.setattr(ui, "password_verify", auth)
     deadline = monotonic() + 8
 
@@ -348,12 +349,21 @@ def _verify_wildfly_discovery(restart, monkeypatch):
             fields.accept()
             wait(apply_after_auth)
 
+        def check_blocked():
+            row, = dialog.selected()
+            assert dialog.states[row] == AUTH_BLOCKED
+            assert dialog.auth_button.instate(("disabled",))
+            assert dialog.apply_button.instate(("!disabled",))
+            assert "sendet kein Passwort" in dialog.detail.get()
+            dialog.verify()
+            wait(enter_credentials)
+
         def verify():
             assert calls == [expected_host] and checks.values() == baseline
             row, = dialog.entries
             dialog.results.selection_set(row)
             dialog.verify()
-            wait(enter_credentials)
+            wait(check_blocked)
 
         def wait(action):
             try:
@@ -377,4 +387,5 @@ def _verify_wildfly_discovery(restart, monkeypatch):
     result, = restart.rows[1][1].values()
     assert result["unit"] == "wildfly.service"
     assert result["wildfly"]["port"] == 10090
+    assert result["wildfly"]["expected"] == result["wildfly"]["scanner_dirs"] == []
     assert "fixture-secret" not in repr(restart.collect_settings())

@@ -11,6 +11,9 @@ from .mass_restart import (RestartCancelled, _guarded_command, _ssh_verification
 from .restart_runtime import UNIT
 from .wildfly_deployments import validate_wildfly_settings
 
+AUTH_REQUIRED = "Anmeldung erforderlich"
+AUTH_BLOCKED = "Nicht geprüft: Prozess am Port nicht bestätigt"
+
 # Runs using the target's Python 3, without installation. Only typed settings are returned.
 REMOTE = r'''
 import ipaddress, json, os, posixpath, re, stat, subprocess, sys
@@ -342,7 +345,7 @@ def local_verify(session, user, finding, identity, cancel):
     if outcome == "snapshot":
         return "Lokal geprüft"
     if "Authentifizierung" in detail:
-        return "Anmeldung erforderlich" if finding.owned else "Anmeldung nicht sicher möglich (Listener nicht zugeordnet)"
+        return AUTH_REQUIRED if finding.owned else AUTH_BLOCKED
     return "Nicht verifiziert: " + detail
 
 

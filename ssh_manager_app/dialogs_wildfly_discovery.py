@@ -6,7 +6,10 @@ from tkinter import ttk
 
 from .ui_components import fit_window_to_parent
 from .window_policy import AppWindow
-from .wildfly_discovery import discover_targets, local_verify, password_verify
+from .wildfly_discovery import AUTH_BLOCKED, AUTH_REQUIRED, discover_targets, local_verify, password_verify
+
+AUTH_BLOCK_HINT = ("Das SSH-Konto kann den Management-Port nicht eindeutig dem WildFly-Prozess zuordnen. "
+                   "Darum bleibt die Anmeldung gesperrt: Die App sendet kein Passwort an einen unbestätigten Prozess.")
 from .workers import run_worker
 
 
@@ -38,8 +41,9 @@ class WildFlyDiscoveryDialog(AppWindow):
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="WildFly erkennen", style="DialogTitle.TLabel").pack(anchor="w")
         ttk.Label(body, wraplength=690, justify="left", text=(
-            "Wähle die Server aus diesem Entwurf. Die Suche liest laufende Standalone-Instanzen über SSH. "
-            "Sie startet keine Dienste, scannt keine Ports und speichert keine Änderungen."),
+            "1. Suchen: WildFly aus der Konfiguration erkennen. 2. Prüfen (optional): die laufende Instanz lesend prüfen. "
+            "3. Übernehmen: nur Dienst, Management-Adresse und Pfade in den Entwurf eintragen. "
+            "Soll-Deployments und Scanner-Verzeichnisse bleiben leer. Nichts wird gestartet oder gespeichert."),
             style="Muted.TLabel").pack(anchor="w", pady=(4, 8))
         picker = ttk.Frame(body)
         picker.pack(fill="x")
@@ -100,15 +104,17 @@ class WildFlyDiscoveryDialog(AppWindow):
                                 (self.select_all, True), (self.verify_button, bool(selected)),
                                 (self.apply_button, bool(selected)),
                                 (self.auth_button, bool(selected) and all(
-                                    self.states[r] == "Anmeldung erforderlich" for r in selected))):
+                                    self.states[r] == AUTH_REQUIRED for r in selected))):
             button.state(("!disabled",) if enabled and not self.running else ("disabled",))
+        lines = []
         if len(selected) == 1:
             _, f, _ = self.entries[selected[0]]
-            self.detail.set(f"CLI: {f.settings['cli_path']}\nBasisverzeichnis: {f.settings['base_dir']}")
+            lines.append(f"CLI: {f.settings['cli_path']}\nBasisverzeichnis: {f.settings['base_dir']}")
         elif len(selected) > 1:
-            self.detail.set(f"{len(selected)} Treffer ausgewählt. Je Dienst nur eine Instanz übernehmen.")
-        else:
-            self.detail.set("")
+            lines.append(f"{len(selected)} Treffer ausgewählt. Je Dienst nur eine Instanz übernehmen.")
+        if any(self.states[r] == AUTH_BLOCKED for r in selected):
+            lines.append(AUTH_BLOCK_HINT)
+        self.detail.set("\n".join(lines))
 
     def work(self, job, finish):
         if self.running:
@@ -193,12 +199,15 @@ class WildFlyDiscoveryDialog(AppWindow):
 
         def finish(values):
             self.set_states(values)
-            if any(label == "Anmeldung erforderlich" for _, label in values):
-                needing = [row for row, label in values if label == "Anmeldung erforderlich"]
+            if any(label == AUTH_REQUIRED for _, label in values):
+                needing = [row for row, label in values if label == AUTH_REQUIRED]
                 self.results.selection_set(*needing)
                 self.status.set("Für die markierten Treffer wird eine Management-Anmeldung benötigt.")
+            elif any(label == AUTH_BLOCKED for _, label in values):
+                self.status.set("Adressen und Pfade sind Vorschläge aus der Konfiguration. "
+                                "Du kannst sie übernehmen; die Management-Anmeldung wurde nicht bestätigt.")
             else:
-                self.status.set("Lesende Prüfung abgeschlossen. Nicht verifizierte Treffer als Vorschläge behandeln.")
+                self.status.set("Lesende Prüfung abgeschlossen. Sie trägt keine Soll-Deployments oder Scanner-Verzeichnisse ein.")
 
         self.work(job, finish)
 
@@ -206,7 +215,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         if self.running or self.credential_dialog:
             return
         selected = self.selected()
-        if not selected or not all(self.states[r] == "Anmeldung erforderlich" for r in selected):
+        if not selected or not all(self.states[r] == AUTH_REQUIRED for r in selected):
             return
         self.credential_dialog = DiscoveryCredentials(
             self, lambda value: self.on_credentials(selected, value))
@@ -215,7 +224,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.credential_dialog = None
         if credentials is None or self.running or self.cancel.is_set():
             return
-        jobs = [(r, self.entries[r]) for r in selected if self.states.get(r) == "Anmeldung erforderlich"]
+        jobs = [(r, self.entries[r]) for r in selected if self.states.get(r) == AUTH_REQUIRED]
         if not jobs or not self.current([target for _, (target, _, _) in jobs]):
             return
         cancel = self.cancel
@@ -277,7 +286,8 @@ class DiscoveryCredentials(AppWindow):
         body = ttk.Frame(self, padding=15)
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
-        ttk.Label(body, text="Nur für diese lesende Prüfung, nicht für die Vorlage oder den Export.",
+        ttk.Label(body, text="Prüft nur, ob die Anmeldung an dieser WildFly-Instanz klappt. "
+                       "Die App speichert das Passwort nicht und füllt keine Deployment-Felder aus.",
                   wraplength=380).grid(row=0, columnspan=2, sticky="w", pady=(0, 10))
         self.login, self.secret = tk.StringVar(self), tk.StringVar(self)
         for row, (label, var) in enumerate((("Management-Benutzer", self.login), ("Management-Passwort", self.secret)), 1):
