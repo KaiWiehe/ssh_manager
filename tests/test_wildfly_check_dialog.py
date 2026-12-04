@@ -76,3 +76,12 @@ def test_read_only_probe_does_not_fill_lists_and_disables_resize_temporarily(dia
         assert handle.instate(("disabled",))
         handle.invoke()
         assert int(handle.area.cget("height")) == 2
+
+
+def test_purpose_is_visible_at_top_of_restart_dialog(dialog):
+    window, _ = dialog
+    assert window.explanation.winfo_ismapped()
+    explanation = str(window.explanation.cget("text"))
+    assert "systemd" in explanation and "Planprüfung vor dem Neustart" in explanation
+    assert "wieder bereit" in explanation
+    assert window.explanation.winfo_y() < window.enable_button.winfo_y()

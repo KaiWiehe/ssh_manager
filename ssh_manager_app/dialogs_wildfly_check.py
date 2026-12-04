@@ -77,14 +77,17 @@ class WildFlyCheckDialog(AppWindow):
         body.rowconfigure(3, weight=1)
         ttk.Label(body, text=f"WildFly-Deployments prüfen · {unit}", style="DialogTitle.TLabel").grid(
             row=0, columnspan=2, sticky="w", pady=(0, 5))
-        mode_hint = ("Der Dienststatus zeigt, welche Deployments bereit sind."
-                     if status_only else
-                     "Die Planprüfung ermittelt die erwarteten Deployments. Nach dem Neustart wartet die App auf deren Bereitschaft.")
-        introduction = ttk.Label(body, text="Ein aktiver systemd-Dienst allein reicht nicht. " + mode_hint +
-                                 " Die Prüfung liest nur den Status und verändert keine Deployments.",
-                                 style="Muted.TLabel", wraplength=670, justify="left")
-        introduction.grid(row=1, columnspan=2, sticky="ew", pady=(0, 8))
-        body.bind("<Configure>", lambda event: introduction.configure(wraplength=event.width - 28), add="+")
+        explanation = (
+            "Ohne WildFly-Prüfung siehst du nur den Dienststatus von systemd. Ein aktiver Dienst heißt noch nicht, "
+            "dass die Anwendungen bereit sind."
+            if status_only else
+            "Ohne WildFly-Prüfung prüft die App nur, ob der Dienst laut systemd läuft. Das heißt noch nicht, "
+            "dass die Anwendungen bereit sind. Mit WildFly-Prüfung ermittelt die Planprüfung vor dem Neustart "
+            "die erwarteten Anwendungen. Danach wartet die App, bis sie wieder bereit sind."
+        )
+        self.explanation = ttk.Label(body, text=explanation, style="Muted.TLabel", wraplength=670, justify="left")
+        self.explanation.grid(row=1, columnspan=2, sticky="ew", pady=(0, 8))
+        body.bind("<Configure>", lambda event: self.explanation.configure(wraplength=max(200, event.width - 28)), add="+")
         self.enabled = tk.BooleanVar(self, value=True)
         self.enable_button = ttk.Checkbutton(body, text="Diese Deployment-Prüfung für den Dienst verwenden",
                                              variable=self.enabled, command=self.update_controls)
@@ -147,12 +150,14 @@ class WildFlyCheckDialog(AppWindow):
         self.inputs = []
         self.fields = {}
         for row, (key, caption, default, hint) in enumerate((
-            ("cli_path", "WildFly-CLI", "", "Pflichtfeld. Vollständiger Pfad auf dem Server, z. B. /opt/wildfly/bin/jboss-cli.sh"),
-            ("base_dir", "Basisverzeichnis", "", "Pflichtfeld. Basis der von dieser Unit gestarteten Instanz, "
-                "z. B. /opt/wildfly/standalone (jboss.server.base.dir)"),
+            ("cli_path", "WildFly-CLI", "", "Damit fragt die App WildFly nach den Anwendungen. "
+                "Vollständiger Pfad auf dem Server, z. B. /opt/wildfly/bin/jboss-cli.sh."),
+            ("base_dir", "Basisverzeichnis", "", "Gegencheck für die richtige WildFly-Instanz, besonders bei "
+                "mehreren Instanzen auf demselben Server. Beispiel: /opt/wildfly/standalone."),
             ("address", "Management-IP", "127.0.0.1",
-                "Aus Sicht des Zielservers. 127.0.0.1 lassen, wenn WildFly dort lauscht."),
-            ("port", "Management-Port", 9990, "Standard: 9990. Nur bei abweichender Konfiguration ändern."),
+                "Über diese Adresse erreicht die App die WildFly-Verwaltung vom SSH-Ziel aus. "
+                "127.0.0.1 nur verwenden, wenn die Instanz dort lauscht."),
+            ("port", "Management-Port", 9990, "Port der WildFly-Verwaltung für diese Instanz. Häufig 9990."),
         ), 0):
             ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", padx=(0, 10), pady=(6, 0))
             value = self.fields[key] = tk.StringVar(self, value=existing.get(key, default))
@@ -173,7 +178,8 @@ class WildFlyCheckDialog(AppWindow):
                      "Leer lassen, wenn kein Scanner aktiv ist: Die Vorprüfung nimmt dann die aktuell aktiven Deployments als Soll.")
         for row, (key, caption, hint) in enumerate((
             ("expected", "Soll-Deployments", "Welche Anwendungen müssen bereit sein? "
-                "Je Zeile ein Deployment-Name ohne Pfad, z. B. webclient.war. " + automatic),
+                "Je Zeile ein Name ohne Pfad, z. B. webclient.war. Eine feste Liste meldet auch, wenn eine "
+                "Pflichtanwendung jetzt schon fehlt. " + automatic),
             ("scanner_dirs", "Scanner-Verzeichnisse", "Ohne aktiven Deployment-Scanner leer lassen. "
                 "Sonst alle vom Scanner überwachten absoluten Pfade eintragen, je Zeile einen "
                 "(z. B. /opt/wildfly/standalone/deployments), und die Soll-Deployments angeben. "
