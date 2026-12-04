@@ -147,6 +147,28 @@ def test_status_results_each_service_no_checks_and_copy(app, monkeypatch):
     window.close()
 
 
+def test_wildfly_status_shows_one_line_and_keeps_complete_details(app, monkeypatch):
+    detail = "2 von 2 Deployments OK\nwebclient.war · OK\napi.war · OK"
+    monkeypatch.setattr("ssh_manager_app.service_status.inspect_wildfly_deployments",
+                        lambda *_, **__: ("ok", "active", detail))
+    host = Session("wide", "Ein längerer Servername mit Umgebung", [], "target.invalid", "admin")
+    check = {"unit": "wildfly.service", "expected": "active", "wildfly": {}}
+    window = run_service_status(app, "WildFly", [(host, "admin", [check])])
+    finish_window(app, window)
+    row = window.tree.get_children()[0]
+    assert window.tree.set(row, "host") == host.display_name
+    assert window.tree.set(row, "detail") == "2 von 2 Deployments OK"
+    assert window.tree.column("host", "width") > window.tree.column("unit", "width")
+    assert not window.progress.winfo_manager()
+    window.tree.selection_set(row)
+    window.update()
+    assert detail in window.table_tools.text.get("1.0", "end")
+    assert "target.invalid:22" in window.table_tools.text.get("1.0", "end")
+    assert window.table_tools.snapshot("selection")[1][0][-1] == detail
+    screenshot(window, "service-status-wildfly.png")
+    window.close()
+
+
 def test_status_manager_reuses_templates_without_password_decryption(app, monkeypatch):
     item = new_template(app._app_sessions[:1])
     item.update(password_per_connection=True, password_protected="dpapi-user-v1:YWJj")
