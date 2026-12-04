@@ -431,7 +431,7 @@ def test_wildfly_settings_editor_test_button_and_template_reopen(app, monkeypatc
         assert dialog.save_button.winfo_rooty() + dialog.save_button.winfo_height() <= (
             dialog.winfo_rooty() + dialog.winfo_height())
         for key, variable in dialog.fields.items():
-            variable.set(settings[key])
+            variable.set(settings.get(key, ""))
         for key, widget in dialog.lists.items():
             widget.insert("1.0", "\n".join(settings[key]))
         dialog.test_button.invoke()
@@ -1070,3 +1070,34 @@ def test_30_saved_service_editors_are_lazy_and_preserve_values(app):
     assert edits[5].values()[0]["expected"] == "active"
     assert edits[6].values()[0]["expected"] == "inactive"
     window.destroy()
+
+
+def test_wildfly_key_button_opens_actual_transfer_preview_without_ssh(app, monkeypatch):
+    from ssh_manager_app.actions_remote import SshCopyIdDialog
+    from ssh_manager_app.dialogs_wildfly_discovery import WildFlyDiscoveryDialog
+
+    window = RestartTemplatesDialog(app, app._app_sessions[:1])
+    visited = []
+    launch = MagicMock()
+    monkeypatch.setattr("ssh_manager_app.actions_remote.launch_built_command_ui", launch)
+
+    def transfer(dialog):
+        assert isinstance(dialog, SshCopyIdDialog)
+        assert isinstance(dialog.master, WildFlyDiscoveryDialog)
+        [target] = dialog._targets
+        assert "de-nb-statist@one.example" in target
+        assert "admin@one.example" not in target
+        visited.append(dialog.title())
+        dialog._on_cancel()
+
+    def discovery(dialog):
+        assert isinstance(dialog, WildFlyDiscoveryDialog)
+        dialog.controls()
+        dialog.key_button.invoke()
+        dialog.destroy()
+
+    monkeypatch.setattr(app, "wait_window", transfer)
+    monkeypatch.setattr(window, "wait_window", discovery)
+    window.wildfly_discovery_button.invoke()
+    assert len(visited) == 1
+    launch.assert_not_called()

@@ -156,7 +156,8 @@ def single_pending(action):
     """Suppress repeated input/start for the same command and resource only."""
     action_signature = signature(action)
     @wraps(action)
-    def perform(owner, *args, **kwargs):
+    def perform(owner, /, *args, **kwargs):
+        # The action may independently accept an owner= keyword for its dialog.
         def resource(value):
             if hasattr(value, "key"):
                 return value.key
