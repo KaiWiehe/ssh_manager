@@ -71,6 +71,16 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
             assert divider_columns == [column + 1 for column in button_columns[:-1]]
             return len(divider_columns)
 
+        toolbar_button = app._toolbar_buttons["show_reload"]
+        toolbar_button.event_generate("<Enter>")
+        assert str(toolbar_button.cget("cursor")) == "hand2"
+        toolbar_button.state(("disabled",))
+        toolbar_button.event_generate("<Enter>")
+        assert not str(toolbar_button.cget("cursor"))
+        toolbar_button.state(("!disabled",))
+        toolbar_button.event_generate("<Leave>")
+        _verify_hover_tiles(app)
+
         wide_dividers = check_dividers()
         app.geometry("650x650+25+25")
         app.update()
@@ -259,3 +269,23 @@ def _verify_secondary_views(app):
     assert answer.winfo_ismapped() and app.grab_current() is None
     answer.buttons[False].invoke()
     assert answer.result is False
+
+
+def _verify_hover_tiles(app):
+    from tkinter import ttk
+    from PIL import ImageTk
+
+    style = ttk.Style(app)
+    images = app._workspace_images
+    disabled, active = ("disabled",), ("active",)
+    for name in ("Quick.TButton", "Accent.TButton"):
+        normal_bg = style.lookup(name, "background")
+        assert style.lookup(name, "background", active) == normal_bg
+        assert style.lookup(name, "background", disabled) == normal_bg
+    normal = ImageTk.getimage(images[("AppButton.Accent.TButton", 0)])
+    hover = ImageTk.getimage(images[("AppButton.Accent.TButton", 6)])
+    assert normal.getchannel("A").tobytes() == hover.getchannel("A").tobytes()
+    assert normal.getpixel((11, 11)) != hover.getpixel((11, 11))
+    for variant in (0, 6):
+        assert not ImageTk.getimage(images[("AppButton.Quick.TButton", variant)]).getchannel("A").getbbox()
+    assert style.lookup("Quick.TButton", "foreground", active) != style.lookup("Quick.TButton", "foreground")

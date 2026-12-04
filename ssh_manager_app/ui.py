@@ -17,7 +17,7 @@ from .themes import ThemePalette, appearance_accent, bootstrap_theme_for, palett
 from .tree import SessionTree
 from .version import APP_NAME, APP_VERSION
 from .ui_chrome import post_menu
-from .workspace_style import install_workspace_styles, workspace_checkboxes, workspace_icon
+from .workspace_style import install_workspace_styles, quick_button, workspace_checkboxes, workspace_icon
 
 
 TOOLBAR_BUTTON_ORDER = [
@@ -1043,14 +1043,13 @@ def build_main_ui(self) -> None:
         padx=(8, 0),
         pady=(0, 2),
     )
-    self._toolbar_buttons["show_add_connection"] = ttk.Button(
+    self._toolbar_buttons["show_add_connection"] = quick_button(
         header,
         text="Neue Verbindung",
-        style="Quick.TButton",
         command=lambda: add_session_callback(self),
     )
     workspace_icon(self, self._toolbar_buttons["show_add_connection"], "plus", palette)
-    settings_button = ttk.Button(header, text="Einstellungen", style="Quick.TButton", command=lambda: show_settings_view_callback(self))
+    settings_button = quick_button(header, text="Einstellungen", command=lambda: show_settings_view_callback(self))
     settings_button.grid(row=0, column=2, padx=(8, 0))
     workspace_icon(self, settings_button, "settings", palette)
 
@@ -1130,7 +1129,7 @@ def build_main_ui(self) -> None:
         if key == "show_add_connection":
             continue
         label, command = self._toolbar_specs[key]
-        button = ttk.Button(quick_bar, text=label, style="Quick.TButton", command=command)
+        button = quick_button(quick_bar, text=label, command=command)
         self._toolbar_buttons[key] = button
         if key == "show_reload":
             workspace_icon(self, button, "restart", palette)
@@ -1140,7 +1139,7 @@ def build_main_ui(self) -> None:
         post_menu(self._toolbar_overflow_menu, button.winfo_rootx(),
                   button.winfo_rooty() + button.winfo_height() + 2)
 
-    self._toolbar_overflow_btn = ttk.Button(quick_bar, text="Mehr", command=show_overflow, style="Quick.TButton")
+    self._toolbar_overflow_btn = quick_button(quick_bar, text="Mehr", command=show_overflow)
     workspace_icon(self, self._toolbar_overflow_btn, "chevron", palette, compound="right")
     self._toolbar_overflow_btn.bind("<Down>", lambda _event: show_overflow(), add="+")
     ttk.Frame(controls, style="WorkspaceRule.TFrame", height=1).grid(row=2, column=0, sticky="ew")

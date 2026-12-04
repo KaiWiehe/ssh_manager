@@ -1,7 +1,8 @@
 """Individual, persistent toolbar choices backed by the existing action menus."""
 import json
 import tkinter as tk
-from tkinter import ttk
+
+from .workspace_style import quick_button
 from .window_policy import messagebox
 
 CONTEXT_ACTIONS = (
@@ -129,4 +130,4 @@ def materialize_toolbar_buttons(app):
     for key in selected:
         if key not in app._toolbar_buttons:
             label, command = app._toolbar_specs[key]
-            app._toolbar_buttons[key] = ttk.Button(parent, text=label, style="Quick.TButton", command=command)
+            app._toolbar_buttons[key] = quick_button(parent, text=label, command=command)

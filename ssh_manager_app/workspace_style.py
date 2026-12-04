@@ -37,6 +37,8 @@ def workspace_checkboxes(app, border, accent):
 
 def _tile(app, fill, outline=None, radius=7):
     def draw(canvas, s):
+        if fill is None and outline is None:
+            return  # Pillow otherwise supplies a default opaque outline.
         canvas.rounded_rectangle((0, 0, 23 * s - 1, 23 * s - 1),
                                  radius=radius * s, fill=fill, outline=outline, width=s)
     return _render(app, 23, draw)
@@ -102,6 +104,24 @@ def _element(app, style, name, normal, states=(), **options):
     return name
 
 
+def quick_button(parent, **options):
+    """Flat toolbar button with a hand cursor only while actionable."""
+    button = ttk.Button(parent, style="Quick.TButton", **options)
+
+    def update_cursor(_event):
+        button.configure(cursor="hand2" if button.instate(("!disabled",)) else "")
+
+    button.bind("<Enter>", update_cursor, add="+")
+    return button
+
+
+def _mix_color(base, overlay, alpha):
+    return "#" + "".join(
+        f"{round(int(base[i:i + 2], 16) * (1 - alpha) + int(overlay[i:i + 2], 16) * alpha):02x}"
+        for i in (1, 3, 5)
+    )
+
+
 def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
     """Keep built-in ttk controls and bindings, replace only their drawing."""
     style = ttk.Style(app)
@@ -120,6 +140,9 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
     danger_soft = "#402528" if dark else "#fff2f0"
     danger_hot = "#552e32" if dark else "#fde5e1"
     input_line = palette.border
+    primary_hover = _mix_color(accent, "#000000", 0.08)
+    primary_pressed = _mix_color(accent, "#000000", 0.16)
+    quiet_hover_ink = _mix_color(ink, accent, 0.35)
 
     for name, normal, hover, pressed, disabled, foreground, padding, window_bg, focus in (
         ("TButton", palette.button_active, accent_soft, palette.selected, palette.surface_alt, ink, (10, 4), palette.bg, accent),
@@ -129,28 +152,39 @@ def install_workspace_styles(app, palette, accent, *, dark, accent_soft):
         ("MenuDanger.TButton", None, danger_soft, danger_hot, None, danger, (7, 3), surface, danger),
         ("WorkspacePrimary.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 3), surface, ink),
         ("SearchHistory.TButton", search, palette.button_active, accent_soft, search, muted, (5, 1), search, accent),
-        ("Accent.TButton", accent, accent, accent, button_disabled, "#ffffff", (12, 4), palette.bg, ink),
+        ("Accent.TButton", accent, primary_hover, primary_pressed, button_disabled, "#ffffff", (12, 4), palette.bg, ink),
         ("DangerStrong.TButton", "#a52622", "#90221f", "#73201d", palette.surface_alt, "#ffffff", (10, 4), palette.bg, danger),
         ("Danger.TButton", danger_soft, danger_hot, danger_hot, palette.surface_alt, danger, (10, 4), palette.bg, danger),
         ("SettingsNav.TButton", palette.nav, palette.button_active, palette.selected, palette.nav, ink, (12, 6), palette.nav, accent),
         ("SettingsNavActive.TButton", palette.selected, accent_soft, palette.selected, None, ink, (12, 6), palette.nav, accent),
     ):
         workspace_control = name in {"Quick.TButton", "WorkspacePrimary.TButton", "SearchHistory.TButton"}
-        background = _element(app, style, "AppButton." + name, _tile(app, normal, radius=0 if name == "SettingsNav.TButton" else 7), (
-            ("disabled", _tile(app, disabled)),
-            ("focus pressed", _tile(app, pressed, focus)),
-            ("focus active", _tile(app, hover, focus)),
-            ("focus", _tile(app, normal, focus)),
-            ("pressed", _tile(app, pressed)),
-            ("active", _tile(app, hover)),
-        ), border=8, padding=8 if workspace_control else (4, 2), sticky="nswe")
+        radius = 0 if name == "SettingsNav.TButton" else 7
+        # The image is the only colored face, with identical corners in every state.
+        def face(fill, outline=None):
+            return _tile(app, fill, outline, radius=radius)
+
+        states = (
+            ("disabled", face(disabled)),
+            ("focus pressed", face(pressed, focus)),
+            ("focus active", face(hover, focus)),
+            ("focus", face(normal, focus)),
+            ("pressed", face(pressed)),
+            ("active", face(hover)),
+        )
+        background = _element(app, style, "AppButton." + name, face(normal), states,
+                              border=8, padding=8 if workspace_control else (4, 2), sticky="nswe")
         style.layout(name, [(background, {"sticky": "nswe", "children": [
             ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})
         ]})])
         style.configure(name, padding=padding, foreground=foreground, background=window_bg)
         hover_ink = "#aedfc5" if dark else "#176444"
-        active_text = [("active", hover_ink)] if name in {"Quick.TButton", "Footer.TButton"} else []
-        style.map(name, foreground=[("disabled", muted), *active_text, ("!disabled", foreground)])
+        active_text = ([("active", quiet_hover_ink)] if name == "Quick.TButton" else
+                       [("active", hover_ink)] if name == "Footer.TButton" else [])
+        # Keep the foundation theme from painting a rectangular active/pressed
+        # background through the transparent image corners.
+        style.map(name, background=[("disabled", window_bg), ("!disabled", window_bg)],
+                  foreground=[("disabled", muted), *active_text, ("!disabled", foreground)])
         if name in {"MenuItem.TButton", "MenuDanger.TButton"}:
             style.configure(name, anchor="w")
 

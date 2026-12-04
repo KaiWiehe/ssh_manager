@@ -5,6 +5,10 @@ import tkinter as tk
 from tkinter import Menu as NativeMenu, ttk
 
 
+_MENU_RADIUS = 9
+_MENU_GUTTER = 5
+
+
 def round_popup(window: tk.Toplevel, radius: int = 9) -> None:
     """Clip the HWND itself so hovered corners do not show a square backing."""
     if not window.winfo_exists() or window.tk.call("tk", "windowingsystem") != "win32":
@@ -25,6 +29,46 @@ def round_popup(window: tk.Toplevel, radius: int = 9) -> None:
                                     radius * 2, radius * 2)
     if region and not user.SetWindowRgn(hwnd, region, True):
         gdi.DeleteObject(region)  # On success Windows owns the handle.
+
+
+def _paint_popup(window):
+    """Flush the complete HWND subtree while the menu window is still invisible."""
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    user.GetAncestor.restype = wintypes.HWND
+    user.RedrawWindow.argtypes = (wintypes.HWND, wintypes.LPCVOID, wintypes.HANDLE, wintypes.UINT)
+    user.RedrawWindow.restype = wintypes.BOOL
+    hwnd = user.GetAncestor(window.winfo_id(), 2) or window.winfo_id()
+    redraw_flags = 0x0001 | 0x0080 | 0x0100  # Invalidate, all children, update now.
+    user.RedrawWindow(hwnd, None, None, redraw_flags)
+
+
+def _popup_background(master, width, height, surface, border):
+    """Draw the fill inside the same rounded outer edge as the HWND region."""
+    from PIL import Image, ImageDraw, ImageTk
+    scale = 3
+    image = Image.new("RGB", (width * scale, height * scale), border)
+    ImageDraw.Draw(image).rounded_rectangle(
+        (scale, scale, (width - 1) * scale - 1, (height - 1) * scale - 1),
+        radius=(_MENU_RADIUS - 1) * scale,
+        fill=surface,
+    )
+    return ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS), master=master)
+
+
+def _popup_origin(x, y, width, height, screen, parent=None):
+    """Use outer panel coordinates so side-by-side popup outlines never overlap."""
+    left, top, right, bottom = screen
+    if parent is not None:
+        parent_left, parent_right = parent
+        if parent_right + width <= right or parent_left - width < left:
+            x = parent_right
+        else:
+            x = parent_left - width
+    return max(left, min(x, right - width)), max(top, min(y, bottom - height))
 
 
 class MenuPopup:
@@ -74,9 +118,16 @@ class MenuPopup:
         surface = style.lookup("Workspace.TFrame", "background") or "#ffffff"
         border = style.lookup("WorkspaceRule.TFrame", "background") or "#cfd9e0"
         window.configure(background=border)
-        maximum = max(120, window.winfo_screenheight() - 112)
-        canvas = tk.Canvas(window, background=surface, highlightthickness=0, borderwidth=0)
-        items = ttk.Frame(canvas, style="Workspace.TFrame", padding=(4, 4))
+        win32 = window.tk.call("tk", "windowingsystem") == "win32"
+        if win32:
+            # Pulse neither the square backing nor partially mapped rows:
+            # first draw/layout the entire popup invisibly, then show it once.
+            window.attributes("-alpha", 0.0)
+        maximum = max(120, window.winfo_screenheight() - 112) - 2 * _MENU_GUTTER
+        shell = tk.Canvas(window, background=border, highlightthickness=0, borderwidth=0)
+        viewport = ttk.Frame(shell, style="Workspace.TFrame")
+        canvas = tk.Canvas(viewport, background=surface, highlightthickness=0, borderwidth=0)
+        items = ttk.Frame(canvas, style="Workspace.TFrame", padding=(4, 2))
         canvas.create_window(0, 0, anchor="nw", window=items)
         rows = []
         depth = len(self.panels)
@@ -133,22 +184,41 @@ class MenuPopup:
         canvas.configure(width=width, height=height, scrollregion=(0, 0, width, content_height),
                          yscrollincrement=24)
         if height < content_height:
-            bar = ttk.Scrollbar(window, command=canvas.yview)
-            bar.pack(side="right", fill="y", pady=4, padx=(0, 3))
+            bar = ttk.Scrollbar(viewport, command=canvas.yview)
+            bar.pack(side="right", fill="y", padx=(0, 2))
             canvas.configure(yscrollcommand=bar.set)
-        canvas.pack(fill="both", expand=True, padx=1, pady=1)
-        window.update_idletasks()
-        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-        # Tk virtual desktops may have a monitor to the left of the primary screen.
+        canvas.pack(fill="both", expand=True)
+        viewport.update_idletasks()
+        wide = viewport.winfo_reqwidth()
+        height = viewport.winfo_reqheight()
+        width, height = wide + 2 * _MENU_GUTTER, height + 2 * _MENU_GUTTER
+        shell.configure(width=width, height=height)
+        shell._background = _popup_background(shell, width, height, surface, border)
+        shell.create_image(0, 0, anchor="nw", image=shell._background)
+        shell.create_window(_MENU_GUTTER, _MENU_GUTTER, anchor="nw",
+                            width=wide, height=height - 2 * _MENU_GUTTER, window=viewport)
+        shell.pack(fill="both", expand=True)
+
         left, top = window.winfo_vrootx(), window.winfo_vrooty()
-        right, bottom = left + window.winfo_vrootwidth(), top + window.winfo_vrootheight()
-        if parent_row is not None and x + width > right:
-            x = parent_row.winfo_rootx() - width
-        x, y = max(left, min(x, right - width)), max(top, min(y, bottom - height))
+        screen = (left, top, left + window.winfo_vrootwidth(), top + window.winfo_vrootheight())
+        parent_bounds = None
+        if parent_row is not None:
+            parent_x, _, parent_width, _ = self.panels[depth - 1][0]._menu_bounds
+            parent_bounds = (parent_x, parent_x + parent_width)
+            y = parent_row.winfo_rooty() - _MENU_GUTTER - 2  # Align the first submenu row.
+        x, y = _popup_origin(x, y, width, height, screen, parent_bounds)
+        window._menu_bounds = (x, y, width, height)
         window.geometry(f"{width}x{height}{x:+d}{y:+d}")
         window.deiconify()
-        # Applying the region after geometry has mapped is required by Windows.
-        window.after_idle(lambda: round_popup(window) if window.winfo_exists() else None)
+        if win32:
+            window.update_idletasks()
+            if self.closed or not window.winfo_exists():
+                return
+            round_popup(window, _MENU_RADIUS)
+            window.update_idletasks()
+            if not self.closed and window.winfo_exists():
+                _paint_popup(window)
+                window.attributes("-alpha", 1.0)
 
     def _focus_left(self):
         if not self.closed:
