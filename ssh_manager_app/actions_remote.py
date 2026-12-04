@@ -121,7 +121,7 @@ def quick_connect_session(app, session: Session) -> None:
 
 
 @single_pending
-def deploy_ssh_key(app, sessions: list[Session], *, target_users: dict[str, str] | None = None, owner=None) -> None:
+def deploy_ssh_key(app, sessions: list[Session], *, target_users: dict[str, str] | None = None, owner=None, revalidate=None) -> None:
     """Öffnet den ssh-copy-id Dialog und startet den Key-Transfer im Terminal."""
     owner = owner if owner is not None else app
     preview = {}
@@ -133,7 +133,7 @@ def deploy_ssh_key(app, sessions: list[Session], *, target_users: dict[str, str]
     dialog = SshCopyIdDialog(owner, target_count=len(sessions), quick_users=list(app.settings.quick_users),
                              default_user=app.settings.default_user, **preview)
     app.wait_window(dialog)
-    if dialog.result is None or not owner_alive(owner):
+    if dialog.result is None or not owner_alive(owner) or (revalidate is not None and not revalidate()):
         return
     key_filename, user = dialog.result
     from .operation_results import create_job, track_results

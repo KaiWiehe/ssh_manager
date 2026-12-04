@@ -345,6 +345,8 @@ def local_verify(session, user, finding, identity, cancel):
     if outcome == "snapshot":
         return "Lokal geprüft"
     if "Authentifizierung" in detail:
+        if finding.settings.get("ssh_user"):
+            return "Nicht verifiziert: SSH-Anmeldung gelungen, aber WildFly-Leseberechtigung fehlt."
         return AUTH_REQUIRED if finding.owned else AUTH_BLOCKED
     return "Nicht verifiziert: " + detail
 

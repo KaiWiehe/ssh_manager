@@ -1,11 +1,12 @@
 """Choose draft targets, review read-only WildFly findings and explicitly adopt them."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Event
 import tkinter as tk
 from tkinter import ttk
 
 from .ui_components import fit_window_to_parent
-from .window_policy import AppWindow
+from .wildfly_deployments import wildfly_ssh_user
+from .window_policy import AppWindow, single_pending
 from .wildfly_discovery import AUTH_BLOCKED, AUTH_REQUIRED, discover_targets, local_verify, password_verify
 
 AUTH_BLOCK_HINT = ("Das SSH-Konto kann den Management-Port nicht eindeutig dem WildFly-Prozess zuordnen. "
@@ -24,13 +25,15 @@ class DiscoveryTarget:
 class WildFlyDiscoveryDialog(AppWindow):
     _blocks_app_shortcuts = True
 
-    def __init__(self, parent, targets, apply):
+    def __init__(self, parent, targets, apply, *, key_setup=None):
         super().__init__(parent)
         self.title("WildFly erkennen")
         self.bind("<Escape>", lambda _: self.destroy())
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.targets = targets
         self.apply = apply
+        self.key_setup = key_setup
+        self.probe_user = tk.StringVar(self, value="de-nb-statist" if key_setup else "")
         self.validate_targets = lambda targets: None
         self.cancel = Event()
         self.running = False
@@ -60,6 +63,20 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.start_button = ttk.Button(selector, text="Ausgewählte Server durchsuchen", command=self.start,
                                        style="Accent.TButton")
         self.start_button.pack(side="right")
+        self.key_button = None
+        if key_setup is not None:
+            access = ttk.Frame(body)
+            access.pack(fill="x", pady=(0, 7))
+            ttk.Label(access, text="WildFly-SSH-Benutzer:").pack(side="left")
+            self.user_entry = ttk.Entry(access, textvariable=self.probe_user, width=20)
+            self.user_entry.pack(side="left", padx=6)
+            self.key_button = ttk.Button(access, text="WildFly-SSH-Schlüssel übertragen…", command=self.transfer_key)
+            self.key_button.pack(side="right")
+            ttk.Label(body, wraplength=735, justify="left", style="Muted.TLabel", text=(
+                "Dieser Benutzer gilt nur für die lesende WildFly-Prüfung. Leer lassen für den bisherigen SSH-Zugang. "
+                "Die Schlüsselübertragung betrifft die oben ausgewählten Server und ändert den Neustart-Benutzer nicht."
+            )).pack(anchor="w", pady=(0, 8))
+            self.probe_user.trace_add("write", self.user_changed)
         grid = ttk.Frame(body)
         grid.pack(fill="both", expand=True)
         self.results = self.table(grid, ("server", "unit", "endpoint", "state"),
@@ -81,7 +98,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.hosts.bind("<<TreeviewSelect>>", lambda _: self.controls())
         self.results.bind("<<TreeviewSelect>>", lambda _: self.controls())
         self.controls()
-        fit_window_to_parent(self, parent, 850, 620, min_height=535)
+        fit_window_to_parent(self, parent, 850, 675 if key_setup else 620, min_height=535)
 
     @staticmethod
     def table(frame, cols, labels, widths, height):
@@ -98,6 +115,29 @@ class WildFlyDiscoveryDialog(AppWindow):
     def selected(self):
         return [r for r in self.results.selection() if r in self.entries]
 
+    def user_changed(self, *_):
+        self.set_states([(r, "Gefunden – noch nicht geprüft") for r in self.entries])
+        self.controls()
+
+    def with_probe_user(self, finding):
+        login = wildfly_ssh_user(self.probe_user.get().strip())
+        return replace(finding, settings={**finding.settings, "ssh_user": login}) if login else finding
+
+    @single_pending
+    def transfer_key(self):
+        if self.running or not self.key_setup:
+            return
+        chosen = [self.targets[int(i)] for i in self.hosts.selection()]
+        if not chosen or not self.current(chosen):
+            return
+        try:
+            login = wildfly_ssh_user(self.probe_user.get().strip())
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        if login:
+            self.key_setup(self, chosen, login, lambda: self.current(chosen))
+
     def controls(self):
         selected = self.selected()
         for button, enabled in ((self.start_button, bool(self.hosts.selection())),
@@ -106,10 +146,15 @@ class WildFlyDiscoveryDialog(AppWindow):
                                 (self.auth_button, bool(selected) and all(
                                     self.states[r] == AUTH_REQUIRED for r in selected))):
             button.state(("!disabled",) if enabled and not self.running else ("disabled",))
+        if self.key_button is not None:
+            enabled = bool(self.hosts.selection() and self.probe_user.get().strip()) and not self.running
+            self.key_button.state(("!disabled",) if enabled else ("disabled",))
+            self.user_entry.state(("disabled",) if self.running else ("!disabled",))
         lines = []
         if len(selected) == 1:
             _, f, _ = self.entries[selected[0]]
             lines.append(f"CLI: {f.settings['cli_path']}\nBasisverzeichnis: {f.settings['base_dir']}")
+            lines.append(self.states[selected[0]])
         elif len(selected) > 1:
             lines.append(f"{len(selected)} Treffer ausgewählt. Je Dienst nur eine Instanz übernehmen.")
         if any(self.states[r] == AUTH_BLOCKED for r in selected):
@@ -184,6 +229,11 @@ class WildFlyDiscoveryDialog(AppWindow):
         selected = [(r, self.entries[r]) for r in self.selected()]
         if not selected or not self.current([target for _, (target, _, _) in selected]):
             return
+        try:
+            selected = [(r, (t, self.with_probe_user(f), identity)) for r, (t, f, identity) in selected]
+        except ValueError as error:
+            self.status.set(str(error))
+            return
         self.status.set("Lokale Leseberechtigung und WildFly-Instanz werden geprüft …")
         cancel = self.cancel
 
@@ -206,6 +256,8 @@ class WildFlyDiscoveryDialog(AppWindow):
             elif any(label == AUTH_BLOCKED for _, label in values):
                 self.status.set("Adressen und Pfade sind Vorschläge aus der Konfiguration. "
                                 "Du kannst sie übernehmen; die Management-Anmeldung wurde nicht bestätigt.")
+            elif any("SSH-Schlüssel für " in label for _, label in values):
+                self.status.set("SSH-Schlüssel nicht akzeptiert. Wähle die betroffenen Server oben aus und nutze „WildFly-SSH-Schlüssel übertragen…“.")
             else:
                 self.status.set("Lesende Prüfung abgeschlossen. Sie trägt keine Soll-Deployments oder Scanner-Verzeichnisse ein.")
 
@@ -261,7 +313,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         if not choices:
             return
         try:
-            self.apply(choices)
+            self.apply([(target, self.with_probe_user(finding)) for target, finding in choices])
         except ValueError as error:
             self.status.set(str(error))
             return

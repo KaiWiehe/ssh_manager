@@ -180,3 +180,34 @@ def test_active_systemd_does_not_allow_green_until_all_deployments_recover(monke
     assert "Ist active" in outcome.detail
     assert outcome.status == ("online" if recovers else "error")
     assert ("2 von 2 Deployments OK" if recovers else "backend.war · FAILED") in outcome.detail
+
+
+def test_alternate_wildfly_ssh_user_uses_verified_host_and_explains_rejected_key(monkeypatch):
+    service_user = "de-nb-statist"
+    settings = validate_wildfly_settings({**wildfly_settings(), "ssh_user": service_user})
+    identity = mass_restart.RestartIdentity("a" * 32, "abcd1234-0000-0000-0000-aaaaaaaaaaaa")
+    target = Mock()
+    command = Mock(return_value=subprocess.CompletedProcess([], 255, "", "Permission denied (publickey,password)."))
+    monkeypatch.setattr(mass_restart, "mass_ssh", command)
+    kind, detail = mass_restart.probe_wildfly_deployments(target, "tool-admin", "wildfly.service", settings, identity, Event())
+    assert kind == "error"
+    assert service_user in detail and "WildFly-SSH-Schlüssel übertragen" in detail
+    called_target, login, guarded, _ = command.call_args.args
+    assert called_target is target and login == service_user and identity.machine_id in guarded
+    assert command.call_args.kwargs["explicit_user"] is True
+
+
+def test_alternate_user_overrides_only_the_wildfly_alias_login():
+    from types import SimpleNamespace
+    from ssh_manager_app.restart_runtime import _ssh_args
+    target = SimpleNamespace(is_ssh_config_session=True, ssh_user_override="tool-admin", display_name="appserver")
+    assert _ssh_args(target, "tool-admin", strict=True)[-4:] == ["-l", "tool-admin", "--", "appserver"]
+    assert _ssh_args(target, "de-nb-statist", strict=True, explicit_user=True)[-4:] == [
+        "-l", "de-nb-statist", "--", "appserver",
+    ]
+
+
+@pytest.mark.parametrize("user", ["-x", "u@host", "a b", "a/b", None])
+def test_wildfly_rejects_invalid_alternate_login(user):
+    with pytest.raises(ValueError, match="SSH-Benutzer"):
+        validate_wildfly_settings({**wildfly_settings(), "ssh_user": user})

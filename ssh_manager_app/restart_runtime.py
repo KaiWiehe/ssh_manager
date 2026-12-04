@@ -91,7 +91,7 @@ class RestartResult:
     deployments: str = ""
 
 
-def _ssh_args(session: SshTarget, user: str, connect_timeout: int = 5, *, strict=False) -> list[str]:
+def _ssh_args(session: SshTarget, user: str, connect_timeout: int = 5, *, strict=False, explicit_user=False) -> list[str]:
     args = [
         "ssh",
         "-o",
@@ -105,8 +105,9 @@ def _ssh_args(session: SshTarget, user: str, connect_timeout: int = 5, *, strict
         for option in MASS_RESTART_SSH_OPTIONS:
             args.extend(["-o", option])
     if session.is_ssh_config_session:
-        if session.ssh_user_override:
-            args.extend(["-l", connection_value(session.ssh_user_override)])
+        login = user if explicit_user else session.ssh_user_override
+        if login:
+            args.extend(["-l", connection_value(login)])
         args.extend(["--", connection_value(session.display_name)])
         return args
     if getattr(session, "ssh_fixed_endpoint", False):

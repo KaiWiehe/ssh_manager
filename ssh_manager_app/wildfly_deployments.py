@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 import json
 import posixpath
+import re
 import shlex
 
 
@@ -53,9 +54,15 @@ def _wildfly_deployment_name(value, label):
     return name
 
 
+def wildfly_ssh_user(user):
+    if not isinstance(user, str) or (user and not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}", user)):
+        raise ValueError("WildFly: ungültiger SSH-Benutzer für die Prüfung.")
+    return user
+
+
 def validate_wildfly_settings(settings):
     if not isinstance(settings, dict) or settings.keys() - {
-        "cli_path", "base_dir", "address", "port", "https", "expected", "scanner_dirs",
+        "cli_path", "base_dir", "address", "port", "https", "expected", "scanner_dirs", "ssh_user",
     }:
         raise ValueError("WildFly: ungültige Einstellungen für die Deployment-Prüfung.")
     cli = _wildfly_path(settings.get("cli_path"), "CLI-Pfad")
@@ -76,8 +83,9 @@ def validate_wildfly_settings(settings):
     scanner = _wildfly_list(settings.get("scanner_dirs", []), "Scanner-Verzeichnisse", _wildfly_path)
     if scanner and not expected:
         raise ValueError("WildFly: Bei Scanner-Verzeichnissen sind Soll-Deployments erforderlich.")
+    login = wildfly_ssh_user(settings.get("ssh_user", ""))
     return {"cli_path": cli, "base_dir": base, "address": str(ip), "port": port,
-            "https": https, "expected": expected, "scanner_dirs": scanner}
+            "https": https, "expected": expected, "scanner_dirs": scanner, **({"ssh_user": login} if login else {})}
 
 
 def wildfly_controller(settings):
@@ -89,8 +97,10 @@ def wildfly_controller(settings):
 def wildfly_plan_text(settings):
     expected = ", ".join(settings["expected"]) or "vor dem Neustart ermitteln"
     scanner = ", ".join(settings["scanner_dirs"])
+    login = settings.get("ssh_user")
     return (f"WildFly-Deployments · {wildfly_controller(settings)} · {settings['base_dir']}\n"
             f"CLI {settings['cli_path']} · Soll-Deployments {expected}"
+            + (f"\nSSH-Benutzer für WildFly: {login}" if login else "")
             + (f"\nScanner-Verzeichnisse {scanner}" if scanner else ""))
 
 

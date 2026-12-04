@@ -1552,7 +1552,14 @@ class RestartTemplatesDialog(AppWindow):
                 else:
                     checks.add(unit, wildfly=settings)
 
-        dialog = WildFlyDiscoveryDialog(self, targets, apply)
+        def key_setup(owner, chosen, login, revalidate):
+            from .actions_remote import deploy_ssh_key
+
+            sessions = {target.session.key: target.session for target in chosen}
+            deploy_ssh_key(self.app, list(sessions.values()), owner=owner, revalidate=revalidate,
+                           target_users=dict.fromkeys(sessions, login))
+
+        dialog = WildFlyDiscoveryDialog(self, targets, apply, key_setup=key_setup)
         dialog.validate_targets = validate
         if unavailable:
             names = ", ".join(unavailable[:4]) + (" …" if len(unavailable) > 4 else "")

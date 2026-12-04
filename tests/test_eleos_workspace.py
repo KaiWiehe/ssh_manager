@@ -325,6 +325,13 @@ def _verify_wildfly_discovery(restart, monkeypatch):
         baseline = checks.values()
         assert not calls and not dialog.hosts.selection()
         dialog.hosts.selection_set(str(i))
+        setup_calls = []
+        dialog.key_setup = lambda owner, chosen, login, current: setup_calls.append(
+            (owner, [t.session.hostname for t in chosen], login, current())
+        )
+        dialog.transfer_key()
+        assert setup_calls == [(dialog, [expected_host], "de-nb-statist", True)]
+        dialog.probe_user.set("")  # Existing single-account authentication fallback.
         dialog.start()
 
         def apply_after_auth():
@@ -337,6 +344,7 @@ def _verify_wildfly_discovery(restart, monkeypatch):
             assert dialog.winfo_exists() and checks.values() == baseline
             assert "geändert" in dialog.status.get()
             user.set(original_user)
+            dialog.probe_user.set("de-nb-statist")
             dialog.accept()
             assert not dialog.winfo_exists()
 
@@ -387,5 +395,7 @@ def _verify_wildfly_discovery(restart, monkeypatch):
     result, = restart.rows[1][1].values()
     assert result["unit"] == "wildfly.service"
     assert result["wildfly"]["port"] == 10090
+    assert result["wildfly"]["ssh_user"] == "de-nb-statist"
+    assert restart.rows[1][0].get() != "de-nb-statist"
     assert result["wildfly"]["expected"] == result["wildfly"]["scanner_dirs"] == []
     assert "fixture-secret" not in repr(restart.collect_settings())

@@ -158,6 +158,8 @@ class WildFlyCheckDialog(AppWindow):
                 "Über diese Adresse erreicht die App die WildFly-Verwaltung vom SSH-Ziel aus. "
                 "127.0.0.1 nur verwenden, wenn die Instanz dort lauscht."),
             ("port", "Management-Port", 9990, "Port der WildFly-Verwaltung für diese Instanz. Häufig 9990."),
+            ("ssh_user", "WildFly-SSH-Benutzer", "", "Nur für die lesende WildFly-Prüfung. Benötigt einen akzeptierten SSH-Schlüssel. "
+                "Leer lassen, um den SSH-Benutzer der Serververbindung zu verwenden; der Neustart bleibt davon unberührt."),
         ), 0):
             ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", padx=(0, 10), pady=(6, 0))
             value = self.fields[key] = tk.StringVar(self, value=existing.get(key, default))
@@ -169,7 +171,7 @@ class WildFlyCheckDialog(AppWindow):
             self.inputs.append(entry)
         self.https = tk.BooleanVar(self, value=existing.get("https", False))
         transport = ttk.Checkbutton(form, text="HTTPS (nur wenn der Management-Zugang TLS verlangt)", variable=self.https)
-        transport.grid(row=4, column=1, sticky="w", pady=(0, 3))
+        transport.grid(row=5, column=1, sticky="w", pady=(0, 3))
         self.inputs.append(transport)
         self.lists = {}
         self.resize_handles = {}
@@ -184,7 +186,7 @@ class WildFlyCheckDialog(AppWindow):
                 "Sonst alle vom Scanner überwachten absoluten Pfade eintragen, je Zeile einen "
                 "(z. B. /opt/wildfly/standalone/deployments), und die Soll-Deployments angeben. "
                 "Die App gleicht die Verzeichnisse ab und liest dort Fehlermarker."),
-        ), 5):
+        ), 6):
             ttk.Label(form, text=caption).grid(row=row, column=0, sticky="nw", pady=4, padx=(0, 10))
             section = ttk.Frame(form)
             section.grid(row=row, column=1, sticky="ew", pady=(0, 3))
@@ -229,6 +231,7 @@ class WildFlyCheckDialog(AppWindow):
             values["port"] = int(values["port"])
         except ValueError:
             raise ValueError("WildFly: gültigen Management-Port angeben.") from None
+        values["ssh_user"] = values["ssh_user"].strip()
         values["https"] = self.https.get()
         for name, widget in self.lists.items():
             values[name] = [line.strip() for line in widget.get("1.0", "end-1c").splitlines() if line.strip()]

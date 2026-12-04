@@ -155,12 +155,13 @@ def _ssh_with_verified_password(process, password, ready, cancel, deadline, time
             process.stdin.close()
 
 
-def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT, password="", ready=""):
+def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT, password="", ready="", explicit_user=False):
     if cancel.is_set():
         raise RestartCancelled
     if password and not ready:
         raise ValueError("Interner Fehler: sudo-Passwort erfordert einen verifizierten SSH-Kanal.")
-    args = [*_ssh_args(session, user, strict=True), command]
+    options = {"explicit_user": True} if explicit_user else {}
+    args = [*_ssh_args(session, user, strict=True, **options), command]
     deadline = time.monotonic() + timeout
     with ExitStack() as resources:
         job = WindowsRestartJob() if os.name == "nt" else None
@@ -275,14 +276,19 @@ def _probe_restart_unit(session, user, unit, identity, cancel, *, timeout=PROBE_
     return service_probe_result(result)
 
 
-def _read_wildfly_probe(session, user, command, cancel, timeout):
+def _read_wildfly_probe(session, user, command, cancel, timeout, *, alternate=False):
     try:
-        result = mass_ssh(session, user, command, cancel, timeout=timeout)
+        options = {"explicit_user": True} if alternate else {}
+        result = mass_ssh(session, user, command, cancel, timeout=timeout, **options)
     except subprocess.TimeoutExpired:
         return "connection", "Zeitüberschreitung der WildFly-Abfrage."
     except OSError:
         return "error", "OpenSSH konnte nicht ausgeführt werden."
     failure = _ssh_verification_error(result)
+    if failure == SSH_AUTHENTICATION_HELP and alternate:
+        return "error", (f"SSH-Schlüssel für {user} nicht akzeptiert. In „WildFly erkennen“ → "
+                         "„WildFly-SSH-Schlüssel übertragen…“ für diesen Server hinterlegen. "
+                         "Falls schon übertragen, lokalen Schlüssel bzw. SSH-Agent prüfen.")
     if failure:
         return "error", failure
     failures = {
@@ -317,7 +323,11 @@ def probe_wildfly_deployments(session, user, unit, settings, identity, cancel, *
             return "connection", "Zeitüberschreitung der WildFly-Abfrage."
         token = "SSH_MANAGER_WILDFLY_" + token_hex(16)
         command = _guarded_command(identity, wildfly_probe_command(settings, token, unit, inspect_scanners=inspect_scanners))
-        kind, output = _read_wildfly_probe(session, user, command, cancel, remaining)
+        login = settings.get("ssh_user")
+        if login:
+            kind, output = _read_wildfly_probe(session, login, command, cancel, remaining, alternate=True)
+        else:
+            kind, output = _read_wildfly_probe(session, user, command, cancel, remaining)
         if kind != "output":
             return kind, output
         try:
