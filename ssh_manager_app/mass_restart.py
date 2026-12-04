@@ -466,9 +466,10 @@ def _request_verified_reboot(session, user, password, identity, cancel, timeout,
     if result.returncode == IDENTITY_CHANGED:
         return RestartResult("error", "Zielidentität oder Boot-ID hat sich seit der Vorprüfung geändert. Kein Neustart ausgelöst.")
     if result.returncode not in (0, 255):
-        return RestartResult("error", "sudo reboot fehlgeschlagen. Berechtigung und Passwortmodus prüfen.",
-                             request_state="unknown")
-    if result.returncode == 0 and confirmed:
+        # The command may have reached sudo before shutdown closed the SSH session.
+        # Do not retry the command or infer failure from this exit status alone.
+        report("waiting_ssh", f"Neustartanforderung unklar (SSH-Rückgabecode {result.returncode}); prüfe die Boot-ID")
+    elif result.returncode == 0 and confirmed:
         report("request_confirmed", "Neustartanforderung bestätigt; warte auf neue Boot-ID")
     else:
         report("waiting_ssh", "Status der Neustartanforderung offen; warte auf Boot-ID-Nachweis")
@@ -612,11 +613,14 @@ def run_prepared_restart(session, user, checks, take_password, original, reboot_
     deadline = monotonic() + reboot_timeout
     report("restarting", "Sende Neustartanforderung")
     request_state = "unknown"
+    request_note = ""
 
     def report_request(state, detail):
-        nonlocal request_state
+        nonlocal request_state, request_note
         if state == "request_confirmed":
             request_state = "confirmed"
+        elif state == "waiting_ssh":
+            request_note = detail
         report(state, detail)
 
     try:
@@ -627,7 +631,10 @@ def run_prepared_restart(session, user, checks, take_password, original, reboot_
         identity, failure = wait_for_new_boot(session, user, original, deadline, cancel, report, monotonic, poll_interval,
                                               known_boot_ids)
         if failure:
-            return replace(failure, request_state=request_state)
+            detail = failure.detail
+            if request_note:
+                detail += "\n" + request_note
+            return replace(failure, detail=detail, request_state=request_state)
     except RestartCancelled:
         return RestartResult("stopped", "SSH-Aufruf beendet. Zustand der Neustartanforderung prüfen.",
                              request_state=request_state)

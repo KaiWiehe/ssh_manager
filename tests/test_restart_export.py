@@ -286,9 +286,12 @@ def test_individual_password_is_prompted_only_for_marked_target_and_redacted_on_
         return remote(target, user, command, **options)
 
     monkeypatch.setitem(script, "mass_ssh", invoke)
+    notes = []
     result = script["_request_verified_reboot"](targets[1], "deploy", secret,
-        script["RestartIdentity"]("a", "old"), Event(), 1, lambda *_: None)
-    assert result.status == "error" and secret not in result.detail
+        script["RestartIdentity"]("a", "old"), Event(), 1, lambda *event: notes.append(event))
+    assert result is None  # The exported script also proceeds to read-only boot verification.
+    assert notes[0][0] == "waiting_ssh"
+    assert "SSH-Rückgabecode 1" in notes[0][1] and secret not in repr(notes)
 
 
 def test_failure_pause_keeps_active_target_running_and_eof_skips_waiting_target(exported_script, monkeypatch):

@@ -434,3 +434,34 @@ def test_cancel_terminates_windows_proxy_child(tmp_path, monkeypatch):
         finally:
             kernel.TerminateProcess(process, 1)  # Clean up the synthetic process if the check fails.
             kernel.CloseHandle(process)
+
+
+@pytest.mark.parametrize("returncode", [1, 126, -15])
+@pytest.mark.parametrize("new_boot", [True, False])
+def test_ambiguous_reboot_status_confirms_by_boot_id_without_resending(monkeypatch, returncode, new_boot):
+    original = mass.RestartIdentity("a", "old", "192.0.2.21 22")
+    current = mass.RestartIdentity("a", "new" if new_boot else "old", original.endpoint)
+    tasks, events, probes = [], [], []
+    ticks = iter(range(50))
+
+    def reboot(_target, _user, _password, identity, *_args, **_kwargs):
+        tasks.append(identity)
+        return subprocess.CompletedProcess([], returncode, "", "sensitive raw output"), False
+
+    def read(_target, _user, _cancel, **_kwargs):
+        probes.append(current)
+        return "identity", current
+
+    monkeypatch.setattr(mass, "_call_restart_sudo", reboot)
+    monkeypatch.setattr(mass, "read_restart_identity", read)
+    result = mass.run_prepared_restart(session(), "ops", [], lambda: "secret", original, 9, 10, Event(),
+                                       lambda *event: events.append(event), monotonic=lambda: next(ticks), poll_interval=0)
+    assert tasks == [original]
+    assert len(probes) >= 2
+    assert ("waiting_ssh", f"Neustartanforderung unklar (SSH-Rückgabecode {returncode}); prüfe die Boot-ID") in events
+    assert result.boot_confirmed == new_boot
+    assert result.request_state == "unknown"
+    assert result.status == ("online" if new_boot else "timeout")
+    if not new_boot:
+        assert f"SSH-Rückgabecode {returncode}" in result.detail
+    assert "sensitive raw output" not in repr((events, result))
