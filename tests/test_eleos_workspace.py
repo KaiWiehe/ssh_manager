@@ -370,7 +370,6 @@ def _verify_wildfly_discovery(restart, monkeypatch):
             assert calls == [expected_host] and checks.values() == baseline
             row, = dialog.entries
             dialog.results.selection_set(row)
-            dialog.verify()
             wait(check_blocked)
 
         def wait(action):

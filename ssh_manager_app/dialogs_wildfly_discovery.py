@@ -3,9 +3,10 @@ from dataclasses import dataclass, replace
 from threading import Event
 import tkinter as tk
 from tkinter import ttk
+from tkinter.scrolledtext import ScrolledText
 
 from .ui_components import fit_window_to_parent
-from .wildfly_deployments import wildfly_ssh_user
+from .wildfly_deployments import WildFlyInventory, wildfly_ssh_user
 from .window_policy import AppWindow, single_pending
 from .wildfly_discovery import AUTH_BLOCKED, AUTH_REQUIRED, discover_targets, local_verify, password_verify
 
@@ -39,14 +40,15 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.running = False
         self.entries = {}
         self.states = {}
+        self.inventories = {}
         self.credential_dialog = None
         body = ttk.Frame(self, padding=14)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="WildFly erkennen", style="DialogTitle.TLabel").pack(anchor="w")
         ttk.Label(body, wraplength=690, justify="left", text=(
-            "1. Suchen: WildFly aus der Konfiguration erkennen. 2. Prüfen (optional): die laufende Instanz lesend prüfen. "
-            "3. Übernehmen: nur Dienst, Management-Adresse und Pfade in den Entwurf eintragen. "
-            "Soll-Deployments und Scanner-Verzeichnisse bleiben leer. Nichts wird gestartet oder gespeichert."),
+            "Die Suche erkennt die laufenden WildFly-Instanzen und liest per SSH die aktiven Scanner-Verzeichnisse "
+            "und Deployments aus. Wähle einen Treffer für die Vorschau. „Auswahl übernehmen“ trägt den Vorschlag "
+            "in den Entwurf ein. Der aktuelle Stand wird damit als Soll vorgeschlagen, nicht als fehlerfrei bewertet."),
             style="Muted.TLabel").pack(anchor="w", pady=(4, 8))
         picker = ttk.Frame(body)
         picker.pack(fill="x")
@@ -84,11 +86,13 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.detail = tk.StringVar(self)
         ttk.Label(body, textvariable=self.detail, justify="left", wraplength=740,
                   style="Muted.TLabel").pack(anchor="w", pady=6)
+        self.preview = ScrolledText(body, wrap="word", height=4, width=48, state="disabled")
+        self.preview.pack(fill="x", pady=(0, 7))
         self.status = tk.StringVar(self, value="Wähle Server aus und starte die Suche.")
         ttk.Label(body, textvariable=self.status, wraplength=740, justify="left").pack(anchor="w", pady=(0, 7))
         buttons = ttk.Frame(body)
         buttons.pack(fill="x")
-        self.verify_button = ttk.Button(buttons, text="Auswahl lesend prüfen", command=self.verify)
+        self.verify_button = ttk.Button(buttons, text="Auswahl erneut einlesen", command=self.verify)
         self.verify_button.pack(side="left")
         self.auth_button = ttk.Button(buttons, text="Mit Anmeldung prüfen…", command=self.ask_credentials)
         self.auth_button.pack(side="left", padx=5)
@@ -98,7 +102,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.hosts.bind("<<TreeviewSelect>>", lambda _: self.controls())
         self.results.bind("<<TreeviewSelect>>", lambda _: self.controls())
         self.controls()
-        fit_window_to_parent(self, parent, 850, 675 if key_setup else 620, min_height=535)
+        fit_window_to_parent(self, parent, 850, 725 if key_setup else 670, min_height=575)
 
     @staticmethod
     def table(frame, cols, labels, widths, height):
@@ -116,6 +120,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         return [r for r in self.results.selection() if r in self.entries]
 
     def user_changed(self, *_):
+        self.inventories.clear()
         self.set_states([(r, "Gefunden – noch nicht geprüft") for r in self.entries])
         self.controls()
 
@@ -160,6 +165,16 @@ class WildFlyDiscoveryDialog(AppWindow):
         if any(self.states[r] == AUTH_BLOCKED for r in selected):
             lines.append(AUTH_BLOCK_HINT)
         self.detail.set("\n".join(lines))
+        inventory = self.inventories.get(selected[0]) if len(selected) == 1 else None
+        if inventory is not None:
+            rows = ["Soll-Deployments (Vorschlag):", *(inventory.expected or ("Keine erkannt.",)),
+                    "", "Aktive Scanner-Verzeichnisse:", *(inventory.scanner_dirs or ("Keine aktiv.",))]
+        else:
+            rows = ["Wähle einen Treffer, um ausgelesene Deployments und Scanner-Verzeichnisse zu sehen."]
+        self.preview.configure(state="normal")
+        self.preview.delete("1.0", "end")
+        self.preview.insert("1.0", "\n".join(rows))
+        self.preview.configure(state="disabled")
 
     def work(self, job, finish):
         if self.running:
@@ -196,6 +211,7 @@ class WildFlyDiscoveryDialog(AppWindow):
         self.results.delete(*self.results.get_children())
         self.entries.clear()
         self.states.clear()
+        self.inventories.clear()
         self.status.set("WildFly-Suche läuft …")
         cancel = self.cancel
 
@@ -213,7 +229,11 @@ class WildFlyDiscoveryDialog(AppWindow):
                     row = self.results.insert("", "end", values=(target.session.display_name, finding.unit, endpoint, status))
                     self.entries[row] = (target, finding, result.identity)
                     self.states[row] = status
-            self.status.set(f"{len(self.entries)} Treffer. Wähle aus, was du prüfen oder in den Entwurf übernehmen willst.")
+            if self.entries:
+                self.results.selection_set(next(iter(self.entries)))
+                self._verify_rows(tuple(self.entries))
+            else:
+                self.status.set("Keine WildFly-Instanz erkannt.")
 
         requests = [(t.session, t.user, ()) for t in chosen]
         self.work(lambda: discover_targets(requests, cancel), finish)
@@ -224,9 +244,12 @@ class WildFlyDiscoveryDialog(AppWindow):
             self.results.set(row, "state", label)
 
     def verify(self):
+        self._verify_rows(self.selected())
+
+    def _verify_rows(self, rows):
         if self.running:
             return
-        selected = [(r, self.entries[r]) for r in self.selected()]
+        selected = [(r, self.entries[r]) for r in rows]
         if not selected or not self.current([target for _, (target, _, _) in selected]):
             return
         try:
@@ -234,7 +257,10 @@ class WildFlyDiscoveryDialog(AppWindow):
         except ValueError as error:
             self.status.set(str(error))
             return
-        self.status.set("Lokale Leseberechtigung und WildFly-Instanz werden geprüft …")
+        for row, _ in selected:
+            self.inventories.pop(row, None)
+        self.set_states([(row, "Wird eingelesen …") for row, _ in selected])
+        self.status.set("Aktive Scanner-Verzeichnisse und Deployments werden lesend eingelesen …")
         cancel = self.cancel
 
         def job():
@@ -248,18 +274,29 @@ class WildFlyDiscoveryDialog(AppWindow):
                 return list(executor.map(check, selected))
 
         def finish(values):
-            self.set_states(values)
-            if any(label == AUTH_REQUIRED for _, label in values):
-                needing = [row for row, label in values if label == AUTH_REQUIRED]
+            states = []
+            for row, result in values:
+                if isinstance(result, WildFlyInventory):
+                    self.inventories[row] = result
+                    if result.scanner_dirs and not result.expected:
+                        result = "Scanner erkannt; keine Soll-Deployments ableitbar"
+                    else:
+                        result = "Eingelesen – Vorschlag verfügbar"
+                states.append((row, result))
+            self.set_states(states)
+            if any(label == AUTH_REQUIRED for _, label in states):
+                needing = [row for row, label in states if label == AUTH_REQUIRED]
                 self.results.selection_set(*needing)
                 self.status.set("Für die markierten Treffer wird eine Management-Anmeldung benötigt.")
-            elif any(label == AUTH_BLOCKED for _, label in values):
+            elif any(label == AUTH_BLOCKED for _, label in states):
                 self.status.set("Adressen und Pfade sind Vorschläge aus der Konfiguration. "
                                 "Du kannst sie übernehmen; die Management-Anmeldung wurde nicht bestätigt.")
-            elif any("SSH-Schlüssel für " in label for _, label in values):
+            elif any("SSH-Schlüssel für " in label for _, label in states):
                 self.status.set("SSH-Schlüssel nicht akzeptiert. Wähle die betroffenen Server oben aus und nutze „WildFly-SSH-Schlüssel übertragen…“.")
+            elif any(row in self.inventories for row, _ in states):
+                self.status.set("Einlesen abgeschlossen. Prüfe die Vorschläge und übernimm sie bei Bedarf in den Entwurf.")
             else:
-                self.status.set("Lesende Prüfung abgeschlossen. Sie trägt keine Soll-Deployments oder Scanner-Verzeichnisse ein.")
+                self.status.set("Keine Deployment-Daten eingelesen. Details stehen beim jeweiligen Treffer.")
 
         self.work(job, finish)
 
@@ -301,19 +338,27 @@ class WildFlyDiscoveryDialog(AppWindow):
         def finish(values):
             self.set_states(values)
             # Keep unsuccessful/remaining rows retryable only via a fresh local verification.
-            self.status.set("Prüfung abgeschlossen. Bei einem Fehler wurden weitere Anmeldungen übersprungen. "
-                            "Zugangsdaten werden nicht für spätere Neustart-Prüfungen gespeichert.")
+            self.status.set("Diese Anmeldung testet nur Management-Zugangsdaten. Zum Einlesen und für spätere "
+                            "Neustart-Prüfungen braucht die App einen leseberechtigten SSH-Zugang, z. B. das Dienstkonto.")
 
         self.work(job, finish)
 
     def accept(self):
         if self.running:
             return
-        choices = [self.entries[r][:2] for r in self.selected()]
-        if not choices:
+        selected = self.selected()
+        if not selected:
             return
         try:
-            self.apply([(target, self.with_probe_user(finding)) for target, finding in choices])
+            choices = []
+            for row in selected:
+                target, finding, _ = self.entries[row]
+                finding = self.with_probe_user(finding)
+                if row in self.inventories:
+                    fields = self.inventories[row].template_fields()
+                    finding = replace(finding, settings={**finding.settings, **fields})
+                choices.append((target, finding))
+            self.apply(choices)
         except ValueError as error:
             self.status.set(str(error))
             return

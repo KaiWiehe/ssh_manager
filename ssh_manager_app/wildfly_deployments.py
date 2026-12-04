@@ -88,6 +88,17 @@ def validate_wildfly_settings(settings):
             "https": https, "expected": expected, "scanner_dirs": scanner, **({"ssh_user": login} if login else {})}
 
 
+def fill_missing_wildfly_inventory(existing, proposal):
+    """Fill both lists on an already configured instance, never replace manual choices."""
+    current = validate_wildfly_settings(existing)
+    candidate = validate_wildfly_settings(proposal)
+    if (not candidate["expected"] or current["expected"] or current["scanner_dirs"]
+            or any(current[key] != candidate[key] for key in ("cli_path", "base_dir", "address", "port", "https"))
+            or current.get("ssh_user", "") not in ("", candidate.get("ssh_user", ""))):
+        raise ValueError("Keine leeren Soll-Listen für dieselbe WildFly-Instanz gefunden.")
+    return candidate
+
+
 def wildfly_controller(settings):
     address = settings["address"]
     host = f"[{address}]" if ":" in address else address
@@ -147,6 +158,17 @@ class WildFlySnapshot:
     markers: tuple
 
 
+@dataclass(frozen=True)
+class WildFlyInventory:
+    expected: tuple[str, ...]
+    scanner_dirs: tuple[str, ...]
+
+    def template_fields(self):
+        if self.scanner_dirs and not self.expected:
+            return {}
+        return {"expected": list(self.expected), "scanner_dirs": list(self.scanner_dirs)}
+
+
 class WildFlyScannerInspectionRequired(ValueError):
     pass
 
@@ -160,7 +182,7 @@ def _wildfly_management_result(response):
     return response["result"]
 
 
-def _check_wildfly_scanner_dirs(response, settings):
+def _wildfly_scanner_dirs(response, settings):
     scanners = _wildfly_management_result(response)
     if not isinstance(scanners, dict):
         raise ValueError("WildFly lieferte keine lesbare Scanner-Konfiguration.")
@@ -176,13 +198,10 @@ def _check_wildfly_scanner_dirs(response, settings):
         if relative_to == "jboss.server.base.dir":
             path = posixpath.join(settings["base_dir"], path)
         directories.add(_wildfly_path(path, "Scanner-Pfad"))
-    if set(settings["scanner_dirs"]) != directories:
-        if directories and not settings["scanner_dirs"]:
-            raise ValueError("WildFly hat aktive Scanner. Die aktiven Scanner-Verzeichnisse und Soll-Deployments angeben.")
-        raise ValueError("Die bestätigten Scanner-Verzeichnisse stimmen nicht mit den aktiven WildFly-Scannern überein.")
+    return directories
 
 
-def parse_wildfly_snapshot(stdout, token, settings, *, inspect_scanners=False):
+def parse_wildfly_snapshot(stdout, token, settings, *, inspect_scanners=False, inventory=False):
     prefix, marker, payload = stdout.partition(token + "\n")
     if not marker or (prefix and not prefix.endswith("\n")):
         raise ValueError("WildFly-Abfrage ohne eindeutige Ergebnisgrenze.")
@@ -214,22 +233,35 @@ def parse_wildfly_snapshot(stdout, token, settings, *, inspect_scanners=False):
     if (not at or not pid.isascii() or not pid.isdecimal() or not hostname
             or jvm_host.rstrip(".").casefold() != hostname.rstrip(".").casefold() or pid not in pids.splitlines()):
         raise ValueError("WildFly-JVM gehört nicht nachweisbar zur lokalen systemd-Unit. Management-IP und Port prüfen.")
+    directories = set()
     if "deployment-scanner" in subsystems:
         if not inspect_scanners:
             raise WildFlyScannerInspectionRequired
-        _check_wildfly_scanner_dirs(steps.get("step-5"), settings)
+        directories = _wildfly_scanner_dirs(steps.get("step-5"), settings)
+        if not inventory and set(settings["scanner_dirs"]) != directories:
+            if directories and not settings["scanner_dirs"]:
+                raise ValueError("WildFly hat aktive Scanner. Scanner-Verzeichnisse und Soll-Deployments "
+                                 "angeben oder über „WildFly erkennen“ einlesen.")
+            raise ValueError("Die bestätigten Scanner-Verzeichnisse stimmen nicht mit den aktiven WildFly-Scannern überein.")
     elif settings["scanner_dirs"]:
         raise ValueError("WildFly meldet kein Deployment-Scanner-Subsystem für die angegebenen Verzeichnisse.")
     observed = {}
     for name, deployment in deployments.items():
         if not isinstance(deployment, dict) or type(deployment.get("enabled")) is not bool:
             raise ValueError("WildFly-Management lieferte unvollständige Deployment-Daten.")
-        if deployment.get("persistent") is False and not settings["scanner_dirs"]:
+        if deployment.get("persistent") is False and not (directories if inventory else settings["scanner_dirs"]):
             raise ValueError("WildFly meldet Scanner-Deployments. Scanner-Verzeichnisse und Soll-Deployments angeben.")
         state = deployment.get("status")
         if not deployment["enabled"] and state == "OK":
             raise ValueError("WildFly meldete widersprüchliche Daten für ein deaktiviertes Deployment.")
         observed[name] = (deployment["enabled"], state if state in ("OK", "FAILED", "STOPPED") else "unbekannt")
+    if inventory:
+        if marker_names:
+            raise ValueError("Unerwartete Scanner-Statusdateien in der WildFly-Erkennung.")
+        expected = sorted(name for name, (enabled, status) in observed.items() if enabled or status == "FAILED")
+        names = _wildfly_list(expected, "Soll-Deployments", _wildfly_deployment_name)
+        paths = _wildfly_list(sorted(directories), "Scanner-Verzeichnisse", _wildfly_path)
+        return WildFlyInventory(tuple(names), tuple(paths))
     markers = []
     for filename in marker_names:
         name, suffix = posixpath.splitext(filename)

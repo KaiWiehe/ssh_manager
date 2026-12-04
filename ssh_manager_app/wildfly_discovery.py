@@ -339,11 +339,12 @@ def local_verify(session, user, finding, identity, cancel):
     try:
         if identity is None:
             return "Nicht verifiziert: SSH-Ziel nicht eindeutig."
-        outcome, detail = probe_wildfly_deployments(session, user, finding.unit, finding.settings, identity, cancel)
+        outcome, detail = probe_wildfly_deployments(session, user, finding.unit, finding.settings, identity, cancel,
+                                                   inventory=True)
     except RestartCancelled:
         return "Abgebrochen."
     if outcome == "snapshot":
-        return "Lokal geprüft"
+        return detail
     if "Authentifizierung" in detail:
         if finding.settings.get("ssh_user"):
             return "Nicht verifiziert: SSH-Anmeldung gelungen, aber WildFly-Leseberechtigung fehlt."

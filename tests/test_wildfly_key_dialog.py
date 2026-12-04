@@ -45,3 +45,46 @@ def test_key_button_targets_only_selected_servers_and_adopts_separate_user():
         assert "ssh_user" not in finding.settings
     finally:
         root.destroy()
+
+
+def test_discovery_automatically_reads_and_previews_then_adopts_inventory(monkeypatch):
+    from ssh_manager_app import dialogs_wildfly_discovery as ui
+    from ssh_manager_app.wildfly_deployments import WildFlyInventory
+    from ssh_manager_app.wildfly_discovery import HostFindings
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(str(error))
+    root.withdraw()
+    try:
+        session = Session("one", "VM", [], "one.invalid", "tool-admin", source="app")
+        target = DiscoveryTarget(object(), session, "tool-admin", ("one",))
+        finding = Finding("wildfly.service", 42, False, {
+            "cli_path": "/opt/jboss-cli.sh", "base_dir": "/opt/wf",
+            "address": "127.0.0.1", "port": 9990, "https": False,
+        })
+        data = WildFlyInventory(("webclient.war",), ("/opt/wf/deployments",))
+        probe = Mock(return_value=data)
+        monkeypatch.setattr(ui, "discover_targets", lambda requests, cancel: [HostFindings((finding,), "", object())])
+        monkeypatch.setattr(ui, "local_verify", probe)
+        monkeypatch.setattr(ui, "run_worker", lambda owner, job, success, failure: success(job()))
+        apply = Mock()
+        dialog = ui.WildFlyDiscoveryDialog(root, [target], apply, key_setup=Mock())
+        dialog.start_button.invoke()
+        assert probe.call_args.args[2].settings["ssh_user"] == "de-nb-statist"
+        rendered = dialog.preview.get("1.0", "end")
+        assert "webclient.war" in rendered and "/opt/wf/deployments" in rendered
+        assert dialog.auth_button.instate(("disabled",))
+        apply.assert_not_called()
+        dialog.probe_user.set("other")
+        assert not dialog.inventories
+        dialog.verify_button.invoke()
+        dialog.apply_button.invoke()
+        [(actual_target, actual)], = apply.call_args.args
+        assert actual_target == target and actual.settings["ssh_user"] == "other"
+        assert actual.settings["expected"] == ["webclient.war"]
+        assert actual.settings["scanner_dirs"] == ["/opt/wf/deployments"]
+        assert "expected" not in finding.settings
+    finally:
+        root.destroy()

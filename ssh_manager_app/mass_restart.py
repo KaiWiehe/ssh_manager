@@ -314,7 +314,9 @@ def _read_wildfly_probe(session, user, command, cancel, timeout, *, alternate=Fa
     return "output", result.stdout
 
 
-def probe_wildfly_deployments(session, user, unit, settings, identity, cancel, *, timeout=WILDFLY_PROBE_TIMEOUT):
+def probe_wildfly_deployments(session, user, unit, settings, identity, cancel, *, timeout=WILDFLY_PROBE_TIMEOUT, inventory=False):
+    if inventory:
+        settings = {**settings, "scanner_dirs": []}
     deadline = time.monotonic() + timeout
     scanner_checks = (True,) if settings["scanner_dirs"] else (False, True)
     for inspect_scanners in scanner_checks:
@@ -331,7 +333,8 @@ def probe_wildfly_deployments(session, user, unit, settings, identity, cancel, *
         if kind != "output":
             return kind, output
         try:
-            return "snapshot", parse_wildfly_snapshot(output, token, settings, inspect_scanners=inspect_scanners)
+            return "snapshot", parse_wildfly_snapshot(output, token, settings, inspect_scanners=inspect_scanners,
+                                                      inventory=inventory)
         except WildFlyScannerInspectionRequired:
             continue
         except ValueError as error:

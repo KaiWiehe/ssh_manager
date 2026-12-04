@@ -211,3 +211,44 @@ def test_alternate_user_overrides_only_the_wildfly_alias_login():
 def test_wildfly_rejects_invalid_alternate_login(user):
     with pytest.raises(ValueError, match="SSH-Benutzer"):
         validate_wildfly_settings({**wildfly_settings(), "ssh_user": user})
+
+
+def test_inventory_resolves_active_scanner_paths_and_proposes_only_expected_apps():
+    settings = wildfly_settings()
+    scanners = {
+        "default": {"scan-enabled": True, "path": "deployments", "relative-to": "jboss.server.base.dir"},
+        "custom": {"scan-enabled": True, "path": "/srv/extra", "relative-to": None},
+        "disabled": {"scan-enabled": False, "path": "ignore"},
+    }
+    output = wildfly_response("token", {"backend.war": deployment("OK", persistent=False),
+                              "broken.war": deployment("FAILED"), "disabled.war": deployment("STOPPED", False)},
+                              scanner=scanners)
+    with pytest.raises(WildFlyScannerInspectionRequired):
+        parse_wildfly_snapshot(output, "token", settings, inventory=True)
+    data = parse_wildfly_snapshot(output, "token", settings, inspect_scanners=True, inventory=True)
+    assert data.template_fields() == {"expected": ["backend.war", "broken.war"],
+                                     "scanner_dirs": ["/opt/wildfly/standalone/deployments", "/srv/extra"]}
+    assert validate_wildfly_settings({**settings, **data.template_fields()})["expected"] == ["backend.war", "broken.war"]
+    with pytest.raises(ValueError, match="lokalen systemd-Unit"):
+        parse_wildfly_snapshot(output.replace("1489@node", "9999@node"), "token", settings,
+                               inspect_scanners=True, inventory=True)
+    empty = wildfly_response("token", {}, scanner=scanners)
+    data = parse_wildfly_snapshot(empty, "token", settings, inspect_scanners=True, inventory=True)
+    assert data.scanner_dirs and data.template_fields() == {}
+
+
+def test_inventory_with_no_scanner_can_suggest_deployments_only():
+    output = wildfly_response("token", {"backend.war": deployment("OK")})
+    data = parse_wildfly_snapshot(output, "token", wildfly_settings(), inventory=True)
+    assert data.template_fields() == {"expected": ["backend.war"], "scanner_dirs": []}
+
+
+def test_inventory_can_fill_empty_existing_fields_but_not_overwrite_configuration():
+    from ssh_manager_app.wildfly_deployments import fill_missing_wildfly_inventory
+
+    current = {**wildfly_settings(), "expected": []}
+    proposed = {**wildfly_settings(scanner=True), "ssh_user": "de-nb-statist"}
+    assert fill_missing_wildfly_inventory(current, proposed) == proposed
+    for existing in ({**current, "port": 10090}, {**current, "ssh_user": "other"}, {**current, "expected": ["manual.war"]}):
+        with pytest.raises(ValueError):
+            fill_missing_wildfly_inventory(existing, proposed)

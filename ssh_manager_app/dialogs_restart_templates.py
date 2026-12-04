@@ -1529,7 +1529,7 @@ class RestartTemplatesDialog(AppWindow):
             validate([target for target, _ in choices])
             pending = []
             seen = set()
-            from .wildfly_deployments import validate_wildfly_settings
+            from .wildfly_deployments import fill_missing_wildfly_inventory, validate_wildfly_settings
 
             for target, finding in choices:
                 key = (target.row, finding.unit)
@@ -1539,10 +1539,17 @@ class RestartTemplatesDialog(AppWindow):
                 index = table.rows.index(target.row)
                 checks = self.rows[index][1]
                 existing = next((c for c in checks.values() if c["unit"] == finding.unit), None)
-                if existing and (existing["expected"] != "active" or "wildfly" in existing):
-                    raise ValueError(f"{target.session.display_name}: {finding.unit} ist bereits konfiguriert. "
-                                     "Bestehende Einstellungen bleiben unverändert.")
-                pending.append((checks, finding.unit, validate_wildfly_settings(finding.settings), existing is not None))
+                settings = validate_wildfly_settings(finding.settings)
+                if existing:
+                    try:
+                        if existing["expected"] != "active":
+                            raise ValueError
+                        if "wildfly" in existing:
+                            settings = fill_missing_wildfly_inventory(existing["wildfly"], settings)
+                    except ValueError:
+                        raise ValueError(f"{target.session.display_name}: {finding.unit} ist bereits konfiguriert. "
+                                         "Bestehende Einstellungen bleiben unverändert.") from None
+                pending.append((checks, finding.unit, settings, existing is not None))
 
             for checks, unit, settings, exists in pending:
                 if exists:
