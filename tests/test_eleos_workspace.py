@@ -167,6 +167,7 @@ def test_eleos_workspace_uses_real_checked_tree_and_restart_editor(monkeypatch):
         assert restart.target_table.rows[-1].winfo_ismapped()
         restart.canvas.yview_moveto(0)
         _screenshot(restart, "eleos-restart.png")
+        _verify_wildfly_discovery(restart, monkeypatch)
         restart.destroy()
         _verify_secondary_views(app)
         assert not errors, errors
@@ -289,3 +290,91 @@ def _verify_hover_tiles(app):
     for variant in (0, 6):
         assert not ImageTk.getimage(images[("AppButton.Quick.TButton", variant)]).getchannel("A").getbbox()
     assert style.lookup("Quick.TButton", "foreground", active) != style.lookup("Quick.TButton", "foreground")
+
+def _verify_wildfly_discovery(restart, monkeypatch):
+    from time import monotonic
+    from ssh_manager_app import dialogs_wildfly_discovery as ui
+    from ssh_manager_app.wildfly_discovery import Finding, HostFindings
+
+    settings = {"cli_path": "/opt/wildfly/bin/jboss-cli.sh", "base_dir": "/srv/wildfly",
+                "address": "127.0.0.1", "port": 10090, "https": False}
+    finding = Finding("wildfly.service", 42, True, settings)
+    calls = []
+    errors = []
+
+    def discover(requests, cancel):
+        calls.extend(s.hostname for s, _, _ in requests)
+        return [HostFindings((finding,), "", object())]
+
+    def auth(session, user, candidate, identity, login, secret, cancel):
+        assert calls == [session.hostname]
+        assert login == "fixture-user" and secret == "fixture-secret"
+        return "verified"
+
+    monkeypatch.setattr(ui, "discover_targets", discover)
+    monkeypatch.setattr(ui, "local_verify", lambda *args: "Anmeldung erforderlich")
+    monkeypatch.setattr(ui, "password_verify", auth)
+    deadline = monotonic() + 8
+
+    def begin():
+        dialog = next(c for c in restart.winfo_children() if isinstance(c, ui.WildFlyDiscoveryDialog))
+        i = 1
+        expected_host = dialog.targets[i].session.hostname
+        user, checks = restart.rows[i]
+        baseline = checks.values()
+        assert not calls and not dialog.hosts.selection()
+        dialog.hosts.selection_set(str(i))
+        dialog.start()
+
+        def apply_after_auth():
+            row, = dialog.selected()
+            assert dialog.states[row] == "Mit Anmeldung geprüft"
+            assert checks.values() == baseline
+            original_user = user.get()
+            user.set("changed-user")
+            dialog.accept()
+            assert dialog.winfo_exists() and checks.values() == baseline
+            assert "geändert" in dialog.status.get()
+            user.set(original_user)
+            dialog.accept()
+            assert not dialog.winfo_exists()
+
+        def enter_credentials():
+            dialog.ask_credentials()
+            fields = dialog.credential_dialog
+            assert fields is not None
+            fields.login.set("fixture-user")
+            fields.secret.set("fixture-secret")
+            fields.accept()
+            wait(apply_after_auth)
+
+        def verify():
+            assert calls == [expected_host] and checks.values() == baseline
+            row, = dialog.entries
+            dialog.results.selection_set(row)
+            dialog.verify()
+            wait(enter_credentials)
+
+        def wait(action):
+            try:
+                if monotonic() > deadline:
+                    raise AssertionError("Discovery fixture timed out")
+                if dialog.running:
+                    dialog.after(25, lambda: wait(action))
+                else:
+                    action()
+            except Exception as error:
+                errors.append(error)
+                dialog.destroy()
+
+        wait(verify)
+
+    restart.after(10, begin)
+    restart.wildfly_discovery_button.invoke()
+    assert not errors, errors
+    assert len(calls) == 1
+    assert not any(c["unit"] == "wildfly.service" for c in restart.rows[0][1].values())
+    result, = restart.rows[1][1].values()
+    assert result["unit"] == "wildfly.service"
+    assert result["wildfly"]["port"] == 10090
+    assert "fixture-secret" not in repr(restart.collect_settings())

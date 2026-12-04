@@ -1072,6 +1072,9 @@ class RestartTemplatesDialog(AppWindow):
         ttk.Combobox(toolbar, textvariable=self.quick, values=list(self.app.settings.quick_users), width=16).pack(side="left", padx=8)
         ttk.Button(toolbar, text="Leere Benutzer füllen", command=self.fill_users).pack(side="left")
         ttk.Button(toolbar, text="Server hinzufügen…", command=self.add_targets).pack(side="right")
+        if not self.status_only:
+            self.wildfly_discovery_button = ttk.Button(toolbar, text="WildFly erkennen…", command=self.discover_wildfly)
+            self.wildfly_discovery_button.pack(side="right", padx=(0, 6))
         passwords = ttk.Frame(self.editor)
         if not self.status_only:
             passwords.pack(fill="x", pady=(0, 10))
@@ -1448,6 +1451,81 @@ class RestartTemplatesDialog(AppWindow):
         if targets:
             self.template["targets"].extend(targets)
             self.append_target_rows(targets)
+
+    def _wildfly_target(self, row, connections):
+        from .dialogs_wildfly_discovery import DiscoveryTarget
+        from .ssh_utils import connection_value
+        if row not in self.target_table.rows or not owner_alive(row):
+            raise ValueError("Ein Server wurde aus dem Entwurf entfernt. Bitte die Suche erneut starten.")
+        index = self.target_table.rows.index(row)
+        user = self.rows[index][0].get().strip()
+        target = self.template["targets"][index]
+        if not user:
+            raise ValueError(f"SSH-Benutzer fehlt: {target['label']}.")
+        connection_value(user, "SSH-Benutzer")
+        [resolved] = resolve_targets({"targets": [{**target, "user": user, "checks": []}]}, connections)
+        session = resolved[0]
+        fingerprint = tuple(target_fingerprint([resolved])[0][:-1])
+        return DiscoveryTarget(row, session, user, fingerprint)
+
+    @single_pending
+    def discover_wildfly(self):
+        from .dialogs_wildfly_discovery import WildFlyDiscoveryDialog
+
+        targets = []
+        unavailable = []
+        table = self.target_table
+        connections = all_connections(self.app)
+        for row in table.rows:
+            try:
+                targets.append(self._wildfly_target(row, connections))
+            except ValueError:
+                unavailable.append(row.server_label)
+        if not targets:
+            messagebox.showwarning("WildFly erkennen", "Füge zuerst Server mit einem gültigen SSH-Benutzer hinzu.", parent=self)
+            return
+
+        def validate(targets):
+            if not owner_alive(table.canvas) or table is not self.target_table:
+                raise ValueError("Der Entwurf wurde gewechselt. Bitte WildFly-Erkennung erneut öffnen.")
+            connections = all_connections(self.app)
+            for target in targets:
+                if self._wildfly_target(target.row, connections).fingerprint != target.fingerprint:
+                    raise ValueError("SSH-Ziel oder Benutzer wurde geändert. Bitte WildFly-Erkennung erneut öffnen.")
+
+        def apply(choices):
+            validate([target for target, _ in choices])
+            pending = []
+            seen = set()
+            from .wildfly_deployments import validate_wildfly_settings
+
+            for target, finding in choices:
+                key = (target.row, finding.unit)
+                if key in seen:
+                    raise ValueError("Bitte je Server und Dienst nur einen WildFly-Treffer übernehmen.")
+                seen.add(key)
+                index = table.rows.index(target.row)
+                checks = self.rows[index][1]
+                existing = next((c for c in checks.values() if c["unit"] == finding.unit), None)
+                if existing and (existing["expected"] != "active" or "wildfly" in existing):
+                    raise ValueError(f"{target.session.display_name}: {finding.unit} ist bereits konfiguriert. "
+                                     "Bestehende Einstellungen bleiben unverändert.")
+                pending.append((checks, finding.unit, validate_wildfly_settings(finding.settings), existing is not None))
+
+            for checks, unit, settings, exists in pending:
+                if exists:
+                    checks._show_editor(True)
+                    field = next(field for field in checks.fields if field[1].get() == unit)
+                    checks.set_wildfly(field, settings)
+                else:
+                    checks.add(unit, wildfly=settings)
+
+        dialog = WildFlyDiscoveryDialog(self, targets, apply)
+        dialog.validate_targets = validate
+        if unavailable:
+            names = ", ".join(unavailable[:4]) + (" …" if len(unavailable) > 4 else "")
+            dialog.status.set("Nicht auswählbar (SSH-Verbindung oder Benutzer fehlt): " + names)
+        wait_for_window(self, dialog)
 
     @single_pending
     def configure_wildfly(self, row, field):

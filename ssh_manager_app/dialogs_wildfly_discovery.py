@@ -1,0 +1,309 @@
+"""Choose draft targets, review read-only WildFly findings and explicitly adopt them."""
+from dataclasses import dataclass
+from threading import Event
+import tkinter as tk
+from tkinter import ttk
+
+from .ui_components import fit_window_to_parent
+from .window_policy import AppWindow
+from .wildfly_discovery import discover_targets, local_verify, password_verify
+from .workers import run_worker
+
+
+@dataclass(frozen=True)
+class DiscoveryTarget:
+    row: object
+    session: object
+    user: str
+    fingerprint: tuple
+
+
+class WildFlyDiscoveryDialog(AppWindow):
+    _blocks_app_shortcuts = True
+
+    def __init__(self, parent, targets, apply):
+        super().__init__(parent)
+        self.title("WildFly erkennen")
+        self.bind("<Escape>", lambda _: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.targets = targets
+        self.apply = apply
+        self.validate_targets = lambda targets: None
+        self.cancel = Event()
+        self.running = False
+        self.entries = {}
+        self.states = {}
+        self.credential_dialog = None
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="WildFly erkennen", style="DialogTitle.TLabel").pack(anchor="w")
+        ttk.Label(body, wraplength=690, justify="left", text=(
+            "Wähle die Server aus diesem Entwurf. Die Suche liest laufende Standalone-Instanzen über SSH. "
+            "Sie startet keine Dienste, scannt keine Ports und speichert keine Änderungen."),
+            style="Muted.TLabel").pack(anchor="w", pady=(4, 8))
+        picker = ttk.Frame(body)
+        picker.pack(fill="x")
+        self.hosts = self.table(picker, ("server", "user"), ("Server im Entwurf", "SSH-Benutzer"), (360, 140), 4)
+        for i, t in enumerate(targets):
+            self.hosts.insert("", "end", iid=str(i), values=(t.session.display_name, t.user))
+        if len(targets) == 1:
+            self.hosts.selection_set("0")
+        selector = ttk.Frame(body)
+        selector.pack(fill="x", pady=(4, 9))
+        self.select_all = ttk.Button(selector, text="Alle Server auswählen",
+                                     command=lambda: self.hosts.selection_set(*self.hosts.get_children()))
+        self.select_all.pack(side="left")
+        self.start_button = ttk.Button(selector, text="Ausgewählte Server durchsuchen", command=self.start,
+                                       style="Accent.TButton")
+        self.start_button.pack(side="right")
+        grid = ttk.Frame(body)
+        grid.pack(fill="both", expand=True)
+        self.results = self.table(grid, ("server", "unit", "endpoint", "state"),
+                                  ("Server", "Dienst", "Management", "Status"), (120, 150, 150, 245), 6)
+        self.detail = tk.StringVar(self)
+        ttk.Label(body, textvariable=self.detail, justify="left", wraplength=740,
+                  style="Muted.TLabel").pack(anchor="w", pady=6)
+        self.status = tk.StringVar(self, value="Wähle Server aus und starte die Suche.")
+        ttk.Label(body, textvariable=self.status, wraplength=740, justify="left").pack(anchor="w", pady=(0, 7))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        self.verify_button = ttk.Button(buttons, text="Auswahl lesend prüfen", command=self.verify)
+        self.verify_button.pack(side="left")
+        self.auth_button = ttk.Button(buttons, text="Mit Anmeldung prüfen…", command=self.ask_credentials)
+        self.auth_button.pack(side="left", padx=5)
+        self.apply_button = ttk.Button(buttons, text="Auswahl übernehmen", command=self.accept, style="Accent.TButton")
+        self.apply_button.pack(side="right")
+        ttk.Button(buttons, text="Schließen", command=self.destroy).pack(side="right", padx=6)
+        self.hosts.bind("<<TreeviewSelect>>", lambda _: self.controls())
+        self.results.bind("<<TreeviewSelect>>", lambda _: self.controls())
+        self.controls()
+        fit_window_to_parent(self, parent, 850, 620, min_height=535)
+
+    @staticmethod
+    def table(frame, cols, labels, widths, height):
+        tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="extended", height=height)
+        bar = ttk.Scrollbar(frame, command=tree.yview)
+        bar.pack(side="right", fill="y")
+        tree.configure(yscrollcommand=bar.set)
+        tree.pack(fill="both", expand=True)
+        for key, label, width in zip(cols, labels, widths):
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=70, stretch=True)
+        return tree
+
+    def selected(self):
+        return [r for r in self.results.selection() if r in self.entries]
+
+    def controls(self):
+        selected = self.selected()
+        for button, enabled in ((self.start_button, bool(self.hosts.selection())),
+                                (self.select_all, True), (self.verify_button, bool(selected)),
+                                (self.apply_button, bool(selected)),
+                                (self.auth_button, bool(selected) and all(
+                                    self.states[r] == "Anmeldung erforderlich" for r in selected))):
+            button.state(("!disabled",) if enabled and not self.running else ("disabled",))
+        if len(selected) == 1:
+            _, f, _ = self.entries[selected[0]]
+            self.detail.set(f"CLI: {f.settings['cli_path']}\nBasisverzeichnis: {f.settings['base_dir']}")
+        elif len(selected) > 1:
+            self.detail.set(f"{len(selected)} Treffer ausgewählt. Je Dienst nur eine Instanz übernehmen.")
+        else:
+            self.detail.set("")
+
+    def work(self, job, finish):
+        if self.running:
+            return
+        self.running = True
+        self.controls()
+
+        def done(payload):
+            self.running = False
+            finish(payload)
+            self.controls()
+
+        def failed(_):
+            self.running = False
+            self.status.set("Die Abfrage konnte nicht abgeschlossen werden.")
+            self.controls()
+
+        run_worker(self, job, done, failed)
+
+    def current(self, targets):
+        try:
+            self.validate_targets(targets)
+        except ValueError as error:
+            self.status.set(str(error))
+            return False
+        return True
+
+    def start(self):
+        if self.running:
+            return
+        chosen = [self.targets[int(i)] for i in self.hosts.selection()]
+        if not chosen or not self.current(chosen):
+            return
+        self.results.delete(*self.results.get_children())
+        self.entries.clear()
+        self.states.clear()
+        self.status.set("WildFly-Suche läuft …")
+        cancel = self.cancel
+
+        def finish(results):
+            for target, result in zip(chosen, results):
+                if not result.candidates:
+                    self.results.insert("", "end", values=(target.session.display_name, "", "", result.note))
+                for finding in result.candidates:
+                    settings = finding.settings
+                    address = settings["address"]
+                    if ":" in address:
+                        address = f"[{address}]"
+                    endpoint = f"{'HTTPS' if settings['https'] else 'HTTP'} {address}:{settings['port']}"
+                    status = "Gefunden · noch nicht geprüft"
+                    row = self.results.insert("", "end", values=(target.session.display_name, finding.unit, endpoint, status))
+                    self.entries[row] = (target, finding, result.identity)
+                    self.states[row] = status
+            self.status.set(f"{len(self.entries)} Treffer. Wähle aus, was du prüfen oder in den Entwurf übernehmen willst.")
+
+        requests = [(t.session, t.user, ()) for t in chosen]
+        self.work(lambda: discover_targets(requests, cancel), finish)
+
+    def set_states(self, values):
+        for row, label in values:
+            self.states[row] = label
+            self.results.set(row, "state", label)
+
+    def verify(self):
+        if self.running:
+            return
+        selected = [(r, self.entries[r]) for r in self.selected()]
+        if not selected or not self.current([target for _, (target, _, _) in selected]):
+            return
+        self.status.set("Lokale Leseberechtigung und WildFly-Instanz werden geprüft …")
+        cancel = self.cancel
+
+        def job():
+            from concurrent.futures import ThreadPoolExecutor
+
+            def check(entry):
+                row, (target, finding, identity) = entry
+                return row, local_verify(target.session, target.user, finding, identity, cancel)
+
+            with ThreadPoolExecutor(max_workers=min(6, len(selected))) as executor:
+                return list(executor.map(check, selected))
+
+        def finish(values):
+            self.set_states(values)
+            if any(label == "Anmeldung erforderlich" for _, label in values):
+                needing = [row for row, label in values if label == "Anmeldung erforderlich"]
+                self.results.selection_set(*needing)
+                self.status.set("Für die markierten Treffer wird eine Management-Anmeldung benötigt.")
+            else:
+                self.status.set("Lesende Prüfung abgeschlossen. Nicht verifizierte Treffer als Vorschläge behandeln.")
+
+        self.work(job, finish)
+
+    def ask_credentials(self):
+        if self.running or self.credential_dialog:
+            return
+        selected = self.selected()
+        if not selected or not all(self.states[r] == "Anmeldung erforderlich" for r in selected):
+            return
+        self.credential_dialog = DiscoveryCredentials(
+            self, lambda value: self.on_credentials(selected, value))
+
+    def on_credentials(self, selected, credentials):
+        self.credential_dialog = None
+        if credentials is None or self.running or self.cancel.is_set():
+            return
+        jobs = [(r, self.entries[r]) for r in selected if self.states.get(r) == "Anmeldung erforderlich"]
+        if not jobs or not self.current([target for _, (target, _, _) in jobs]):
+            return
+        cancel = self.cancel
+        labels = {"verified": "Mit Anmeldung geprüft", "denied": "Anmeldung/Leserecht abgelehnt",
+                  "changed": "Endpunkt nicht mehr eindeutig", "unavailable": "Anmeldung nicht prüfbar (Digest/TLS)",
+                  "cancelled": "Abgebrochen"}
+        self.status.set("Management-Anmeldung wird einmal je ausgewählter Instanz geprüft …")
+
+        def job():
+            login, secret = credentials
+            values = []
+            for row, (target, finding, identity) in jobs:
+                if cancel.is_set():
+                    break
+                state = password_verify(target.session, target.user, finding, identity, login, secret, cancel)
+                values.append((row, labels[state]))
+                if state != "verified":
+                    # Avoid trying the same possibly wrong password on further hosts.
+                    break
+            return values
+
+        def finish(values):
+            self.set_states(values)
+            # Keep unsuccessful/remaining rows retryable only via a fresh local verification.
+            self.status.set("Prüfung abgeschlossen. Bei einem Fehler wurden weitere Anmeldungen übersprungen. "
+                            "Zugangsdaten werden nicht für spätere Neustart-Prüfungen gespeichert.")
+
+        self.work(job, finish)
+
+    def accept(self):
+        if self.running:
+            return
+        choices = [self.entries[r][:2] for r in self.selected()]
+        if not choices:
+            return
+        try:
+            self.apply(choices)
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        self.destroy()
+
+    def destroy(self):
+        self.cancel.set()
+        if self.credential_dialog:
+            self.credential_dialog.close()
+        super().destroy()
+
+
+class DiscoveryCredentials(AppWindow):
+    _blocks_app_shortcuts = True
+
+    def __init__(self, parent, done):
+        super().__init__(parent)
+        self.title("WildFly-Management-Anmeldung")
+        self.done = done
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda _: self.close())
+        body = ttk.Frame(self, padding=15)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        ttk.Label(body, text="Nur für diese lesende Prüfung, nicht für die Vorlage oder den Export.",
+                  wraplength=380).grid(row=0, columnspan=2, sticky="w", pady=(0, 10))
+        self.login, self.secret = tk.StringVar(self), tk.StringVar(self)
+        for row, (label, var) in enumerate((("Management-Benutzer", self.login), ("Management-Passwort", self.secret)), 1):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=4)
+            entry = ttk.Entry(body, textvariable=var, show="*" if row == 2 else "")
+            entry.grid(row=row, column=1, sticky="ew", pady=4)
+            if row == 1:
+                entry.focus_set()
+        self.status = tk.StringVar(self)
+        ttk.Label(body, textvariable=self.status, style="Error.TLabel").grid(row=3, columnspan=2, sticky="w")
+        ttk.Button(body, text="Lesend prüfen", command=self.accept, style="Accent.TButton").grid(
+            row=4, column=1, sticky="e", pady=(8, 0))
+        ttk.Button(body, text="Abbrechen", command=self.close).grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self.bind("<Return>", lambda _: self.accept())
+        fit_window_to_parent(self, parent, 470, 240, min_height=215)
+
+    def accept(self):
+        login, secret = self.login.get().strip(), self.secret.get()
+        if (not login or ":" in login or not login.isprintable() or not secret or not secret.isprintable()
+                or len(login) > 256 or len(secret) > 2048):
+            self.status.set("Benutzer und gültiges Passwort eingeben.")
+            return
+        self.close((login, secret))
+
+    def close(self, credentials=None):
+        self.login.set("")
+        self.secret.set("")
+        super().destroy()
+        self.done(credentials)
