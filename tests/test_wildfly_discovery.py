@@ -3,6 +3,8 @@ from io import StringIO
 from types import SimpleNamespace
 import json
 import shlex
+import subprocess
+import sys
 import threading
 
 from ssh_manager_app import wildfly_discovery as discovery
@@ -12,6 +14,20 @@ def remote():
     ns = {"__name__": "fixture"}
     exec(discovery.REMOTE, ns)
     return ns
+
+
+def test_remote_request_sends_the_search_program_over_stdin(monkeypatch):
+    source = 'import sys\nprint("Standort: \'Oberhausen\'")\nprint(sys.argv[1])\n' + '# ' + 'x' * 10000
+    monkeypatch.setattr(discovery, "REMOTE", source)
+    identity = SimpleNamespace(machine_id="a" * 32, boot_id="12345678-0000-0000-0000-000000000000", endpoint="")
+
+    command, (ready, payload) = discovery._remote_request(identity, "SSHM_DISC_test:")
+    assert ready in command and len(command) < 1024
+    assert command.isascii() and len(command.splitlines()) == len(payload.splitlines()) == 1
+    executable, *args = shlex.split(command)[-4:]
+    assert executable == "python3"
+    result = subprocess.run([sys.executable, *args], input=payload + "\n", capture_output=True, text=True, check=True)
+    assert result.stdout.splitlines() == ["Standort: 'Oberhausen'", "SSHM_DISC_test:"]
 
 
 def test_xml_uses_management_bindings_offsets_fixed_ports_and_runtime_properties(tmp_path):
@@ -85,8 +101,10 @@ def test_rejects_bad_discovery_payload_and_preserves_requested_ssh_target(monkey
 
     def ssh(target, user, command, event, **options):
         assert target is session and user == "ops" and event is cancel
-        assert "machine-id" in command
-        token = shlex.split(command)[-1]
+        ready, program = options["initial_input"]
+        assert "machine-id" in command and ready in command
+        source, (token,) = json.loads(program)
+        assert source == discovery.REMOTE
         invalid = dict(payload[0], unit="-bad.service")
         return SimpleNamespace(returncode=0, stdout="test login banner\n" + token + json.dumps(payload + [invalid]))
 
@@ -98,17 +116,21 @@ def test_rejects_bad_discovery_payload_and_preserves_requested_ssh_target(monkey
 
 def test_password_verify_sends_secret_only_on_identity_gated_stdin(monkeypatch):
     candidate = discovery.Finding("wildfly.service", 42, True, {
-        "cli_path": "/opt/wildfly/bin/jboss-cli.sh", "base_dir": "/var/wildfly", "address": "::1",
+        "cli_path": "/opt/wildfly/bin/jboss-cli.sh", "base_dir": "/var/WildFly 'München'", "address": "::1",
         "port": 9993, "https": True, "expected": [], "scanner_dirs": [],
     })
     identity = SimpleNamespace(machine_id="a" * 32, boot_id="12345678-0000-0000-0000-000000000000", endpoint="")
     secret = "a-secret-not-for-argv"
 
     def ssh(session, user, command, cancel, **kw):
-        assert secret not in command and "machine-id" in command
+        script_ready, program = kw["initial_input"]
+        assert secret not in command and secret not in program
+        assert "machine-id" in command and script_ready in command
         assert json.loads(kw["password"]) == ["manager-fixture", secret]
-        assert kw["ready"] == shlex.split(command)[-1]
-        return SimpleNamespace(returncode=0, stdout=shlex.split(command)[-3] + '"verified"')
+        source, (token, candidate_json, ready) = json.loads(program)
+        assert source == discovery.REMOTE and kw["ready"] == ready != script_ready
+        assert json.loads(candidate_json)["settings"]["base_dir"] == candidate.settings["base_dir"]
+        return SimpleNamespace(returncode=0, stdout=token + '"verified"')
 
     monkeypatch.setattr(discovery, "mass_ssh", ssh)
     assert discovery.password_verify(object(), "ops", candidate, identity, "manager-fixture", secret, threading.Event()) == "verified"

@@ -308,14 +308,23 @@ def _findings(raw):
     return tuple(sorted(validated, key=lambda x: (x.unit.casefold(), x.pid, not x.settings["https"], x.settings["port"])))
 
 
+def _remote_request(identity, *args):
+    # Git for Windows SSH can truncate long commands. Only send the short loader as argv.
+    ready = "SSHM_SCRIPT_" + token_hex(16)
+    loader = ("import json,sys; source, args = json.loads(sys.stdin.readline()); "
+              "sys.argv[1:] = args; exec(compile(source, '<wildfly-discovery>', 'exec'))")
+    command = _guarded_command(identity, shlex.join(["python3", "-I", "-c", loader]), ready)
+    return command, (ready, json.dumps([REMOTE, args], ensure_ascii=True))
+
+
 def discover_host(session, user, cancel):
     try:
         kind, identity = read_restart_identity(session, user, cancel)
         if kind != "identity":
             return HostFindings((), identity)
         token = "SSHM_DISC_" + token_hex(16) + ":"
-        command = shlex.join(["python3", "-I", "-c", REMOTE, token])
-        completed = mass_ssh(session, user, _guarded_command(identity, command), cancel, timeout=18)
+        command, initial_input = _remote_request(identity, token)
+        completed = mass_ssh(session, user, command, cancel, timeout=18, initial_input=initial_input)
         if completed.returncode:
             return HostFindings((), _ssh_verification_error(completed) or
                                 "Erkennung nicht möglich. Python 3, SSH-Zugang und Leserechte prüfen.")
@@ -362,9 +371,9 @@ def password_verify(session, user, finding, identity, login, secret, cancel):
     ready = "SSHM_READY_" + token_hex(16)
     settings = {k: finding.settings[k] for k in ("cli_path", "base_dir", "address", "port", "https")}
     candidate = json.dumps(dict(unit=finding.unit, pid=finding.pid, settings=settings), ensure_ascii=True)
-    command = shlex.join(["python3", "-I", "-c", REMOTE, token, candidate, ready])
+    command, initial_input = _remote_request(identity, token, candidate, ready)
     try:
-        completed = mass_ssh(session, user, _guarded_command(identity, command), cancel, timeout=14,
+        completed = mass_ssh(session, user, command, cancel, timeout=14, initial_input=initial_input,
                              password=json.dumps([login, secret], ensure_ascii=True), ready=ready)
         if not completed.returncode:
             status = _line(completed.stdout, token)

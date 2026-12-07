@@ -111,26 +111,27 @@ def _wait_for_ssh(process, cancel, deadline, timeout, *, capture_output):
     raise RestartCancelled
 
 
-def _ssh_with_verified_password(process, password, ready, cancel, deadline, timeout):
-    """Send the password on this SSH connection after its remote identity check."""
+def _ssh_with_verified_input(process, responses, cancel, deadline, timeout):
+    """Send each line only after its readiness marker on this SSH connection."""
     stdout, stderr = bytearray(), bytearray()
-    marker = ready.encode("ascii")
-    sent = False
-    handoff = threading.Lock()
+    pending = iter((marker.encode("ascii"), value) for marker, value in responses)
+    response = next(pending)
 
     def on_stdout(line):
-        nonlocal password, sent
-        if line.rstrip(b"\r\n") != marker:
+        nonlocal response
+        if response is None or line.rstrip(b"\r\n") != response[0]:
             return
-        with handoff:
-            if not password or cancel.is_set() or time.monotonic() >= deadline:
-                return
-            value, password = password, ""
-            sent = True
+        if cancel.is_set() or time.monotonic() >= deadline:
+            return
+        value = response[1]
+        response = next(pending, None)
         try:
-            with process.stdin as stream:
-                stream.write((value + "\n").encode("utf-8"))
-        except (OSError, UnicodeError):
+            process.stdin.write((value + "\n").encode("utf-8"))
+            if response is None:
+                process.stdin.close()
+            else:
+                process.stdin.flush()
+        except (OSError, ValueError):
             pass
 
     readers = [
@@ -138,28 +139,25 @@ def _ssh_with_verified_password(process, password, ready, cancel, deadline, time
                          kwargs={"on_line": on_stdout}, daemon=True),
         threading.Thread(target=_collect_ssh_stream, args=(process.stderr, stderr), daemon=True),
     ]
-    try:
-        for reader in readers:
-            reader.start()
-        _wait_for_ssh(process, cancel, deadline, timeout, capture_output=False)
-        for reader in readers:
-            reader.join(timeout=max(0, min(1, deadline - time.monotonic())))
-        if any(reader.is_alive() for reader in readers):
-            raise subprocess.TimeoutExpired(process.args, timeout)
-        return stdout, stderr
-    finally:
-        with handoff:
-            password = ""
-        # The stdout reader owns stdin after the readiness marker.
-        if not sent and not process.stdin.closed:
-            process.stdin.close()
+    for reader in readers:
+        reader.start()
+    _wait_for_ssh(process, cancel, deadline, timeout, capture_output=False)
+    for reader in readers:
+        reader.join(timeout=max(0, min(1, deadline - time.monotonic())))
+    if any(reader.is_alive() for reader in readers):
+        raise subprocess.TimeoutExpired(process.args, timeout)
+    return stdout, stderr
 
 
-def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT, password="", ready="", explicit_user=False):
+def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT, password="", ready="",
+             explicit_user=False, initial_input=None):
     if cancel.is_set():
         raise RestartCancelled
     if password and not ready:
         raise ValueError("Interner Fehler: sudo-Passwort erfordert einen verifizierten SSH-Kanal.")
+    responses = [initial_input] if initial_input is not None else []
+    if password:
+        responses.append((ready, password))
     options = {"explicit_user": True} if explicit_user else {}
     args = [*_ssh_args(session, user, strict=True, **options), command]
     deadline = time.monotonic() + timeout
@@ -169,7 +167,7 @@ def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT
             resources.callback(job.close)
         flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | CREATE_SUSPENDED) if job else 0
         process = subprocess.Popen(
-            args, stdin=subprocess.PIPE if password else subprocess.DEVNULL,
+            args, stdin=subprocess.PIPE if responses else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**os.environ, "LC_ALL": "C"},
             creationflags=flags, start_new_session=os.name != "nt",
@@ -179,15 +177,22 @@ def mass_ssh(session: SshTarget, user, command, cancel, *, timeout=PROBE_TIMEOUT
                 if cancel.is_set():
                     raise RestartCancelled
                 job.attach_and_resume(process.pid)
-            if password:
-                stdout, stderr = _ssh_with_verified_password(process, password, ready, cancel, deadline, timeout)
+            if responses:
+                stdout, stderr = _ssh_with_verified_input(process, responses, cancel, deadline, timeout)
             else:
                 stdout, stderr = _wait_for_ssh(process, cancel, deadline, timeout, capture_output=True)
             return subprocess.CompletedProcess(args, process.returncode, stdout.decode("utf-8", "replace"),
                                                stderr.decode("utf-8", "replace"))
         except BaseException:
-            _terminate_restart_ssh(process, job, collect_pipes=not password)
+            _terminate_restart_ssh(process, job, collect_pipes=not responses)
             raise
+        finally:
+            if responses:
+                # Terminate first on error so a pending write cannot block closing the pipe.
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
 
 
 def _ssh_verification_error(result):

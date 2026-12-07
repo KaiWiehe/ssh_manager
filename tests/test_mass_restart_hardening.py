@@ -359,7 +359,8 @@ with ExitStack() as stack:
     assert subprocess.run(args, cwd=Path(__file__).resolve().parents[1], timeout=10).returncode == 0
 
 
-def test_cancel_reaps_owned_local_ssh_process(monkeypatch):
+@pytest.mark.parametrize("initial_input", [None, ("initial-marker", "x" * (1024 * 1024))])
+def test_cancel_reaps_owned_local_ssh_process(monkeypatch, initial_input):
     popen = subprocess.Popen
     processes = []
     timer = None
@@ -373,24 +374,33 @@ def test_cancel_reaps_owned_local_ssh_process(monkeypatch):
         timer.start()
         return process
 
-    monkeypatch.setattr(mass, "_ssh_args", lambda *args, **kwargs: [sys.executable, "-c", "import time; time.sleep(10)"])
+    child = "import time; print('initial-marker', flush=True); time.sleep(10)"
+    monkeypatch.setattr(mass, "_ssh_args", lambda *args, **kwargs: [sys.executable, "-c", child])
     monkeypatch.setattr(mass.subprocess, "Popen", launch)
     with pytest.raises(mass.RestartCancelled):
-        mass.mass_ssh(session(), "ops", "unused", cancel, timeout=5, password="*" * 4096, ready="expected-marker")
+        mass.mass_ssh(session(), "ops", "unused", cancel, timeout=5, initial_input=initial_input,
+                      password="*" * 4096, ready="expected-marker")
     timer.join(timeout=1)
     assert len(processes) == 1 and processes[0].poll() is not None
 
 
-def test_ssh_sends_password_only_after_readiness_marker(tmp_path, monkeypatch):
+@pytest.mark.parametrize("initial_input", [None, ("initial-marker", "x" * 16000)])
+def test_ssh_sends_password_only_after_readiness_marker(tmp_path, monkeypatch, initial_input):
     observed = tmp_path / "stdin.txt"
-    child = "import sys,pathlib; print(sys.argv[2],flush=True); pathlib.Path(sys.argv[1]).write_text(sys.stdin.readline(),encoding='utf-8')"
+    child = "import sys,pathlib; "
+    if initial_input:
+        # An early password becomes part of the program input and fails this assertion.
+        child += "print('initial-marker',flush=True); assert sys.stdin.readline() == 'x' * 16000 + '\\n'; "
+    child += "print(sys.argv[2],flush=True); pathlib.Path(sys.argv[1]).write_text(sys.stdin.readline(),encoding='utf-8')"
     cancel = Event()
     monkeypatch.setattr(mass, "_ssh_args", lambda *_args, **_opts: [sys.executable, "-u", "-c", child, str(observed), "wrong"])
     with pytest.raises(subprocess.TimeoutExpired):
-        mass.mass_ssh(session(), "ops", "unused", cancel, timeout=.5, password="secret", ready="correct")
+        mass.mass_ssh(session(), "ops", "unused", cancel, timeout=.5, initial_input=initial_input,
+                      password="secret", ready="correct")
     assert not observed.exists()
     monkeypatch.setattr(mass, "_ssh_args", lambda *_args, **_opts: [sys.executable, "-u", "-c", child, str(observed), "correct"])
-    result = mass.mass_ssh(session(), "ops", "unused", cancel, timeout=5, password="secret", ready="correct")
+    result = mass.mass_ssh(session(), "ops", "unused", cancel, timeout=5, initial_input=initial_input,
+                           password="secret", ready="correct")
     assert result.returncode == 0 and observed.read_text(encoding="utf-8") == "secret\n"
 
 
